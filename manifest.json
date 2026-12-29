@@ -1,7 +1,7 @@
 {
   "id": "koreanbj",
   "name": "KoreanBJ",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "韩国 BJ 录像 · 全部分类 · 搜索 · 封面 · 在线播放",
   "runtime": "js",
   "api": 2,
@@ -19,48 +19,40 @@
     "*.dood.ws",
     "streamtape.com",
     "*.streamtape.com",
-    "*.koreanbj.club",
-    "ww2.koreanbj.club",
-    "31cek.xyz",
-    "*.31cek.xyz",
-    "koreanbj.live",
-    "*.koreanbj.live",
-    "onlyfanleaks.me",
-    "*.onlyfanleaks.me",
-    "waifugifs.com",
-    "*.waifugifs.com",
     "io12379storege.xyz",
     "*.io12379storege.xyz",
-    "kbjclub.club",
-    "*.kbjclub.club",
     "brittanytotalunder.com",
-    "*.brittanytotalunder.com",
-    "latencywriter-uplink.com",
-    "*.latencywriter-uplink.com"
-  ],
-  "capabilities": [
-    "search",
-    "cover"
-  ],
-  "aliases": [
-    "koreanbj.live",
     "kbjclub.club",
-    "ww1.koreanbj.club",
+    "koreanbj.live",
+    "kbj1.com",
+    "*.koreanbj.club",
     "ww2.koreanbj.club",
-    "koreanbj.club",
-    "www.koreanbj.club"
+    "*.kbjclub.club",
+    "*.koreanbj.live",
+    "*.kbj1.com",
+    "*.brittanytotalunder.com",
+    "31cek.xyz",
+    "*.31cek.xyz"
   ],
-  "baseUrl": "https://koreanbj.live",
-  "allowEmptyCatalog": true,
-  "noHostRotation": true,
-  "browserFingerprint": true,
-  "coverHeaders": {
-    "Referer": "https://koreanbj.club/"
-  },
   "dynamicHosts": {
     "mode": "script",
     "max": 8,
     "httpsOnly": true,
     "includeSubdomains": true
-  }
+  },
+  "capabilities": [
+    "search"
+  ],
+  "aliases": [
+    "ww1.koreanbj.club",
+    "koreanbj.club",
+    "www.koreanbj.club",
+    "kbjclub.club",
+    "koreanbj.live",
+    "kbj1.com"
+  ],
+  "baseUrl": "https://ww1.koreanbj.club",
+  "allowEmptyCatalog": true,
+  "noHostRotation": true,
+  "browserFingerprint": true
 }

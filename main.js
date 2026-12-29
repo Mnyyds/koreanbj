@@ -1,40 +1,57 @@
+const siteBaseUrl = "https://ww1.koreanbj.club";
+// Order matters: when the remembered base is blocked, fetchPage walks this
+// list. kbjclub.club is the mirror proven to answer while the koreanbj.club
+// family returns Cloudflare 403, so it comes second; the 403-prone family
+// goes last. Every blocked attempt also feeds the host request limiter's
+// per-host 403 streak (3 strikes locks the host for a minute), so reaching
+// a working mirror with fewer dead attempts keeps later plays unpolluted.
 const siteCandidates = [
-  "https://koreanbj.live",
-  "https://kbjclub.club",
   "https://ww1.koreanbj.club",
-  "https://ww2.koreanbj.club",
+  "https://kbjclub.club",
+  "https://koreanbj.live",
+  "https://kbj1.com",
   "https://koreanbj.club",
   "https://www.koreanbj.club",
 ];
+// Same UA string as the host browser-fingerprint transport (Chrome 150) and
+// the device-verified KanAV module, so page fetches, credentials and the
+// fingerprint transport all present one consistent browser identity.
 const userAgent =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
 const channel = "KoreanBJ";
 
-const slugPattern = /^[a-z0-9][a-z0-9._%-]{0,200}$/i;
-const m3u8Pattern = /https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/gi;
-const mp4Pattern = /https?:\/\/[^\s"'<>\\]+\.mp4[^\s"'<>\\]*/gi;
-const iframeSrcPattern = /<iframe[^>]+src=["']([^"']+)["']/gi;
-const voePattern = /https?:\/\/(?:[a-z0-9-]+\.)?(?:voe\.sx|jilliadesk\.com)\/[a-zA-Z0-9]+/gi;
-const doodPattern = /https?:\/\/(?:[a-z0-9-]+\.)?dood\.(?:ws|to|watch|so)\/[eE]\/[a-zA-Z0-9]+/gi;
-
 const categoryList = [
-  { id: "latest", name: "最新", path: "/" },
-  { id: "popular", name: "热门", path: "/?filter=popular" },
-  { id: "most-viewed", name: "最多观看", path: "/?filter=most-viewed" },
-  { id: "longest", name: "最长", path: "/?filter=longest" },
-  { id: "random", name: "随机", path: "/?filter=random" },
+  { id: "all", name: "最新", path: "/" },
   { id: "korean-bj", name: "Korean BJ", path: "/category/korean-bj/" },
+  { id: "nsfw", name: "NSFW", path: "/category/nsfw/" },
+  { id: "afreeca", name: "AfreecaTV", path: "/category/afreeca-tv/" },
+  { id: "pandatv", name: "PandaTV", path: "/category/pandatv/" },
+  { id: "popkontv", name: "PopkonTV", path: "/category/popkontv/" },
+  { id: "soop", name: "SOOP", path: "/category/sooplive/" },
+  { id: "dance", name: "Dance", path: "/tag/dance/" },
+  { id: "cosplay", name: "Cosplay", path: "/category/cosplay/" },
+  { id: "solo", name: "Solo", path: "/category/solo/" },
+  { id: "couples", name: "Couples", path: "/category/couples/" },
+  { id: "chinese", name: "Chinese", path: "/category/chinese/" },
+  { id: "model", name: "Model", path: "/category/model/" },
+  { id: "doggystyle", name: "Doggystyle", path: "/category/doggystyle/" },
+  { id: "pussy", name: "Pussy", path: "/category/pussy/" },
+  { id: "toys", name: "Toys", path: "/category/toys/" },
+  { id: "licking", name: "Licking", path: "/category/licking/" },
+  { id: "blowjob", name: "Blowjob", path: "/category/blowjob/" },
+  { id: "anal", name: "Anal", path: "/tag/anal/" },
+  { id: "lesbian", name: "Lesbian", path: "/tag/lesbian/" },
+  { id: "teen", name: "Teen", path: "/category/teen/" },
+  { id: "milf", name: "MILF", path: "/category/milf/" },
+  { id: "big-tits", name: "Big Tits", path: "/tag/big-tits/" },
+  { id: "amateur", name: "Amateur", path: "/tag/amateur/" },
+  { id: "leaked", name: "Leaked", path: "/category/leaks/" },
   { id: "onlyfans", name: "OnlyFans", path: "/category/onlyfans/" },
   { id: "fantrie", name: "Fantrie", path: "/category/fantrie/" },
-  { id: "amateur-porn", name: "Amateur", path: "/category/amateur-porn/" },
-  { id: "masturbating", name: "Masturbating", path: "/category/masturbating/" },
-  { id: "nude", name: "Nude", path: "/category/nude/" },
-  { id: "pov", name: "POV", path: "/category/pov/" },
-  { id: "premium", name: "Premium", path: "/category/premium/" },
-  { id: "stripchat", name: "Stripchat", path: "/category/stripchat/" },
-  { id: "twitch", name: "Twitch", path: "/category/twitch/" },
-  { id: "kpop-deepfake", name: "Kpop Deepfake", path: "/category/kpop-deepfake/" },
+  { id: "shorts", name: "Shorts", path: "/category/shorts/" },
 ];
+
+// ---------------------------------------------------------------- helpers
 
 function truncate(text, limit) {
   const trimmed = String(text || "").trim();
@@ -42,13 +59,38 @@ function truncate(text, limit) {
   return characters.length <= limit ? trimmed : characters.slice(0, limit).join("") + "...";
 }
 
-function firstNonEmpty(...values) {
-  for (const value of values) {
+function firstNonEmpty() {
+  for (let i = 0; i < arguments.length; i++) {
+    const value = arguments[i];
     if (typeof value === "string" && value.trim() !== "") {
       return value.trim();
     }
   }
   return "";
+}
+
+function decodeEntities(text) {
+  return String(text || "")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(parseInt(n, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+function stripTags(html) {
+  return decodeEntities(String(html || "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+function safeDecode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch (e) {
+    return text;
+  }
 }
 
 function pad2(value) {
@@ -58,7 +100,8 @@ function pad2(value) {
 function normalizeDate(text) {
   const matches = String(text || "").trim().match(/\d{4}-\d{1,2}-\d{1,2}/g) || [];
   for (const match of matches) {
-    const [year, month, day] = match.split("-").map((part) => parseInt(part, 10));
+    const parts = match.split("-").map((part) => parseInt(part, 10));
+    const year = parts[0], month = parts[1], day = parts[2];
     if (year >= 2000 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return year + "-" + pad2(month) + "-" + pad2(day);
     }
@@ -81,910 +124,1019 @@ function normalizeDate(text) {
   return "";
 }
 
-function parseAddress(raw) {
-  try {
-    return host.parseUrl(String(raw || "").trim());
-  } catch (error) {
-    return null;
+function hostnameOf(url) {
+  const m = String(url || "").match(/^https?:\/\/([^\/:?#]+)/i);
+  return m ? m[1].toLowerCase() : "";
+}
+
+function originOf(url) {
+  const m = String(url || "").match(/^(https?:\/\/[^\/:?#]+)/i);
+  return m ? m[1] : "";
+}
+
+function queryParam(url, name) {
+  const q = String(url || "").split("#")[0];
+  const idx = q.indexOf("?");
+  if (idx < 0) {
+    return "";
   }
-}
-
-function httpAddress(raw) {
-  const parsed = parseAddress(raw);
-  return (
-    parsed !== null &&
-    (parsed.scheme === "http" || parsed.scheme === "https") &&
-    parsed.hostname !== "" &&
-    !parsed.userInfo
-  );
-}
-
-function coverAddress(...values) {
-  for (let value of values) {
-    value = typeof value === "string" ? value.trim() : "";
-    if (value === "" || value.length > 8192) {
-      continue;
-    }
-    if (value.startsWith("//")) {
-      value = "https:" + value;
-    }
-    if (value.startsWith("data:")) {
-      continue;
-    }
-    if (httpAddress(value)) {
-      return value.replace(/^http:/, "https:");
+  const pairs = q.slice(idx + 1).split("&");
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    const key = eq < 0 ? pair : pair.slice(0, eq);
+    if (safeDecode(key) === name) {
+      return eq < 0 ? "" : safeDecode(pair.slice(eq + 1));
     }
   }
   return "";
 }
 
-function originalCover(url) {
-  // 实测：封面原图约 10KB，-640x360 变体 404，只用原图并剥旧尺寸后缀。
-  // 同路径封面在 koreanbj.club 是 Cloudflare HIT + 1 年缓存，live 多为
-  // MISS + 4 小时，统一改 club 主机提速（旧缓存封面也经此归一）。
-  return String(url || "")
-    .replace(
-      /(\/wp-content\/uploads\/.+?)-\d+x\d+(\.(?:webp|jpe?g|png))/i,
-      "$1$2"
-    )
-    .replace(
-      /^https?:\/\/(?:[a-z0-9-]+\.)?(?:koreanbj\.(?:live|club)|kbjclub\.club)(\/(?:wp-content\/uploads|thumb-webp)\/)/i,
-      "https://koreanbj.club$1"
-    );
-}
-
-function registerDynamicHosts(urls) {
-  // VOE embed 会 302 到轮换域名、媒体在动态 CDN 域名，都不在静态白名单；
-  // 先登记动态域名再请求/返回，否则核心直接拦（部分视频无法播放主因）。
-  // 批量登记里只要有一个域名被别的模块静态声明/格式不合，整批都会失败，
-  // 所以批量失败后逐个登记，保住能登记的（尤其当前跳转目标）。
-  try {
-    const existing = [];
-    const wanted = [];
-    const add = (list, h) => {
-      h = String(h || "").toLowerCase();
-      if (h && list.indexOf(h) < 0) list.push(h);
-    };
-    for (const h of host.dynamicHosts() || []) add(existing, h);
-    for (const u of urls || []) {
-      const parsed = parseAddress(u);
-      if (parsed && parsed.hostname) add(wanted, parsed.hostname);
-    }
-    const fresh = wanted.filter((h) => existing.indexOf(h) < 0);
-    if (fresh.length === 0) return;
-    // 给新域名留位：旧的只保留最近 6 个，避免上限 8 被历史域名占满。
-    const base = existing.slice(-Math.max(0, 8 - fresh.length));
-    try {
-      host.setDynamicHosts(base.concat(fresh).slice(-8));
-      return;
-    } catch (error) {}
-    let current = base.slice();
-    for (const h of fresh) {
-      try {
-        host.setDynamicHosts(current.concat([h]).slice(-8));
-        current = current.concat([h]).slice(-8);
-      } catch (error) {}
-    }
-  } catch (error) {}
-}
-
-function voeDecode(body) {
-  // VOE 播放器页把源藏在混淆 JSON：ROT13→去标记→base64→字符-3→倒序→base64。
-  const m = String(body || "").match(
-    /<script[^>]*type=["']application\/json["'][^>]*>\s*(\[[\s\S]*?\])\s*<\/script>/i
-  );
-  if (!m) return [];
-  try {
-    let obf = JSON.parse(m[1])[0];
-    if (typeof obf !== "string") return [];
-    obf = obf.replace(/[a-zA-Z]/g, (c) => {
-      const base = c <= "Z" ? 65 : 97;
-      return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
-    });
-    for (const pat of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
-      obf = obf.split(pat).join("");
-    }
-    const b64 = (x) => {
-      x += "=".repeat((4 - (x.length % 4)) % 4);
-      return host.utf8Decode(host.base64Decode(x));
-    };
-    let text = b64(obf);
-    text = Array.from(text)
-      .map((c) => String.fromCharCode(c.charCodeAt(0) - 3))
-      .join("")
-      .split("")
-      .reverse()
-      .join("");
-    const data = JSON.parse(b64(text));
-    return [data.source, data.direct_access_url].filter(
-      (u) => typeof u === "string" && u !== ""
-    );
-  } catch (error) {
-    return [];
-  }
-}
-
 function absoluteUrl(base, ref) {
-  ref = String(ref || "").trim();
+  ref = decodeEntities(String(ref || "").trim());
   if (ref === "") {
     return "";
+  }
+  if (/^https?:\/\//i.test(ref)) {
+    return ref.replace(/^http:/i, "https:");
   }
   if (ref.startsWith("//")) {
     return "https:" + ref;
   }
-  const parsed = parseAddress(ref);
-  if (!parsed) {
-    return ref;
+  const origin = originOf(base) || siteBaseUrl;
+  if (ref.startsWith("/")) {
+    return origin + ref;
   }
-  let resolved = parsed.href;
-  if (parsed.scheme === "") {
-    try {
-      resolved = host.resolveUrl(base, ref);
-    } catch (error) {
-      return ref;
-    }
+  try {
+    return host.resolveUrl(base, ref).replace(/^http:/, "https:");
+  } catch (e) {
+    return origin + "/" + ref;
   }
-  return resolved.replace(/^http:/, "https:");
 }
 
-function htmlTree(body) {
-  if (body.length > 4 << 20) {
-    throw new Error("站源页面过大");
-  }
-  const root = host.parseHtml(body);
-  const pending = [root];
-  while (pending.length > 0) {
-    const node = pending.pop();
-    for (const child of node.children || []) {
-      child.parent = node;
-      pending.push(child);
-    }
-  }
-  return root;
+function isHttpUrl(url) {
+  return /^https?:\/\/[^\/\s]+/i.test(String(url || ""));
 }
 
-function htmlNodes(root, match) {
-  const found = [];
-  if (!root) {
-    return found;
-  }
-  const stack = [root];
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (match(node)) {
-      found.push(node);
-    }
-    const children = node.children || [];
-    for (let i = children.length - 1; i >= 0; i--) {
-      stack.push(children[i]);
-    }
-  }
-  return found;
-}
-
-function htmlNodesLimited(root, match, limit) {
-  const found = [];
-  if (!root) return found;
-  const stack = [root];
-  let scanned = 0;
-  while (stack.length > 0 && scanned < limit) {
-    const node = stack.pop();
-    scanned++;
-    if (match(node)) found.push(node);
-    const children = node.children || [];
-    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
-  }
-  return found;
-}
-
-function tagged(tag) {
-  return (node) => node && node.tag === tag;
-}
-
-function htmlAttr(node, name) {
-  if (!node || !node.attrs) {
-    return "";
-  }
-  const value = node.attrs[name] || node.attrs[name.toLowerCase()];
-  return typeof value === "string" ? value : "";
-}
-
-function htmlClass(node, name) {
-  const cls = htmlAttr(node, "class");
-  if (cls === "") {
+// Signed CDN links carry an "expires" unix time; treat them as stale 2 minutes before it.
+function isExpiredUrl(url) {
+  const exp = parseInt(queryParam(url, "expires"), 10);
+  if (!exp) {
     return false;
   }
-  return (" " + cls + " ").indexOf(" " + name + " ") >= 0;
+  return Date.now() / 1000 > exp - 120;
 }
 
-function htmlText(node) {
-  if (!node) {
+function cacheGet(key) {
+  try {
+    const v = host.cacheGet(key);
+    return typeof v === "string" ? v : "";
+  } catch (e) {
     return "";
   }
-  if (typeof node.text === "string") {
-    return node.text.replace(/\s+/g, " ").trim();
-  }
-  let text = "";
-  for (const child of node.children || []) {
-    text += " " + htmlText(child);
-  }
-  return text.replace(/\s+/g, " ").trim();
 }
 
-function siteBase() {
-  const remembered = String(host.loadState("site") || "").trim();
-  if (remembered && siteCandidates.indexOf(remembered) >= 0) {
-    return remembered;
-  }
-  return siteCandidates[0];
+function cacheSet(key, value, ttlMs) {
+  try {
+    host.cacheSet(key, value, ttlMs);
+  } catch (e) {}
 }
 
-function rememberSite(url) {
-  const parsed = parseAddress(url);
-  if (!parsed) {
-    return;
-  }
-  const base = parsed.scheme + "://" + parsed.hostname;
-  if (siteCandidates.indexOf(base) >= 0) {
-    host.saveState("site", base);
+// List cards carry no player/source marker (only post id, categories and a
+// trailer), so a dead-source post cannot be spotted at list stage without
+// fetching every detail page plus its embed (42 requests per 21-item page,
+// which trips the host limiter). Instead, remember posts proven dead at
+// play time and filter them out of later lists/searches at zero cost.
+function deadKey(sourceId) {
+  // List slugs may carry the "-koreanbj-club" suffix the detail slug lacks.
+  return "dead:v1:" + String(sourceId || "").replace(/-koreanbj-club$/i, "");
+}
+
+function markSourceDead(sourceId) {
+  if (sourceId) {
+    cacheSet(deadKey(sourceId), "1", 30 * 24 * 60 * 60 * 1000);
   }
 }
 
-function fetchPage(path, referer) {
-  // 分区加载慢主因：旧版每页依次试 直连→指纹→fetchText，某一路在真机
-  // 被拦/挂住时要等它超时才换下一路，6 个域名轮一遍更久。
-  // 改：每路限时 8 秒，记住上次成功的方法+域名，下次先走它；
-  // fetchText 只作最后兜底。
-  const bases = [siteBase()].concat(siteCandidates.filter((b) => b !== siteBase()));
-  const headersFor = (base) => ({
-    "User-Agent": userAgent,
-    Referer: referer || base + "/",
-    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9,ko;q=0.8",
-  });
-  const rememberedRoute = String(host.loadState("route") || "");
-  const routes = rememberedRoute === "direct" ? [true, false] : [false, true];
-  let lastError = null;
-  const accept = (body, url, route) => {
-    if (/just a moment|cf-browser-verification|attention required|you have been blocked/i.test(body.slice(0, 2500))) {
-      lastError = new Error("Cloudflare 拦截，请换网络或稍后重试");
-      return null;
-    }
-    if (body.length < 200) {
-      lastError = new Error("页面内容过短");
-      return null;
-    }
-    rememberSite(url);
-    if (route) {
-      try { host.saveState("route", route); } catch (error) {}
-    }
-    return { body, url, base: siteBase() };
-  };
-  for (const base of bases) {
-    const url = path.startsWith("http") ? path : base + path;
-    for (const direct of routes) {
-      try {
-        const res = host.fetch({
-          url,
-          method: "GET",
-          direct,
-          followRedirects: true,
-          timeoutMs: 6000,
-          headers: headersFor(base),
-        });
-        if (res && res.status === 200) {
-          const got = accept(String(res.body || ""), res.url || url, direct ? "direct" : "finger");
-          if (got) return got;
-        }
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    if (path.startsWith("http")) break;
-  }
-  // fetchText 只作最后兜底：它自带重试，放中间会挡住后面的快镜像域名，
-  // 一页要多等一整轮。所有域名/路线都失败才用它。
-  for (const base of bases.slice(0, 2)) {
-    const url = path.startsWith("http") ? path : base + path;
-    try {
-      const result = host.fetchText({
-        url,
-        referer: referer || base + "/",
-        userAgent,
-      });
-      const got = accept(String((result && result.body) || ""), (result && result.url) || url, "");
-      if (got) return got;
-    } catch (error) {
-      lastError = error;
-    }
-    if (path.startsWith("http")) break;
-  }
-  throw lastError || new Error("无法访问 KoreanBJ");
+function filterKnownDead(items) {
+  return items.filter((item) => !cacheGet(deadKey(item.sourceId)));
 }
 
-function videoSlugFromHref(href) {
-  const parsed = parseAddress(href);
-  if (!parsed) {
-    return "";
+// ---------------------------------------------------------------- site access
+
+let rememberedBase = "";
+
+function getBase() {
+  if (rememberedBase) {
+    return rememberedBase;
   }
-  const segments = String(parsed.path || "")
-    .split("/")
-    .filter((s) => s !== "");
-  // /video/slug/ or /video/slug
-  if (segments.length >= 2 && segments[0].toLowerCase() === "video") {
-    const slug = decodeURIComponent(segments[1]).trim();
-    if (slug && slug.length >= 2 && !/^(actor|author|page|tag|category)$/i.test(slug)) {
-      return slug;
+  let saved = "";
+  try {
+    saved = String(host.loadState("site") || "").trim();
+  } catch (e) {}
+  rememberedBase = siteCandidates.indexOf(saved) >= 0 ? saved : siteBaseUrl;
+  return rememberedBase;
+}
+
+function rememberSite(base) {
+  if (siteCandidates.indexOf(base) < 0 || base === rememberedBase) {
+    rememberedBase = base === rememberedBase ? rememberedBase : base;
+  }
+  if (base !== getBase() || !rememberedBase) {
+    rememberedBase = base;
+  }
+  try {
+    if (String(host.loadState("site") || "") !== base) {
+      host.saveState("site", base);
+    }
+  } catch (e) {}
+  rememberedBase = base;
+}
+
+function isBlockedBody(body) {
+  const head = String(body || "").slice(0, 4000);
+  return /just a moment|your request was blocked|cf-browser-verification|attention required|you have been blocked|sorry, you have been blocked|cloudflare ray id/i.test(
+    head
+  );
+}
+
+function baseOfUrl(url) {
+  const hostName = hostnameOf(url);
+  for (const base of siteCandidates) {
+    if (hostnameOf(base) === hostName) {
+      return base;
     }
   }
   return "";
 }
 
-function parseDurationBadge(text) {
-  const m = String(text || "").match(/(\d{1,2}:)?\d{1,2}:\d{2}/);
-  return m ? m[0] : "";
+// One request to the remembered domain; other domains are only tried when it fails.
+function fetchPage(path) {
+  const current = getBase();
+  const bases = [current].concat(siteCandidates.filter((b) => b !== current));
+  let lastError = null;
+  for (const base of bases) {
+    const url = /^https?:\/\//i.test(path) ? path : base + path;
+    try {
+      const result = host.fetch({
+        url,
+        headers: {
+          "User-Agent": userAgent,
+          Referer: base + "/",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        },
+        followRedirects: true,
+        anyStatus: true,
+        timeoutMs: 15000,
+      });
+      const body = String(result.body || "");
+      if (result.status === 404 || result.status === 410) {
+        return { body, url: result.url || url, status: result.status, notFound: true };
+      }
+      if (result.status < 200 || result.status >= 300) {
+        lastError = new Error("HTTP " + result.status);
+        continue;
+      }
+      if (isBlockedBody(body)) {
+        lastError = new Error("Cloudflare 拦截，请切换网络或稍后重试");
+        continue;
+      }
+      if (body.length < 300) {
+        lastError = new Error("页面内容过短");
+        continue;
+      }
+      const finalBase = baseOfUrl(result.url || url);
+      if (finalBase) {
+        rememberSite(finalBase);
+      }
+      return { body, url: result.url || url, status: result.status, notFound: false };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("无法访问 KoreanBJ");
 }
 
+// Fetch any allowed/dynamic host without following cross-site redirects automatically.
+function fetchExternal(url, referer) {
+  const response = host.fetch({
+    url,
+    headers: {
+      "User-Agent": userAgent,
+      Referer: referer || getBase() + "/",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    noRedirect: true,
+    anyStatus: true,
+    timeoutMs: 15000,
+  });
+  const headers = response.headers || {};
+  let location = "";
+  for (const key in headers) {
+    if (key.toLowerCase() === "location") {
+      const v = headers[key];
+      location = Array.isArray(v) ? String(v[0] || "") : String(v || "");
+    }
+  }
+  return { status: response.status, body: String(response.body || ""), url: response.url || url, location };
+}
+
+function allowDynamicHost(url) {
+  const h = hostnameOf(url);
+  if (!h) {
+    return false;
+  }
+  try {
+    const active = host.dynamicHosts() || [];
+    if (active.indexOf(h) >= 0) {
+      return true;
+    }
+    const next = [h].concat(active.filter((x) => x !== h)).slice(0, 8);
+    host.setDynamicHosts(next);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- lists
+
+function videoSlugFromHref(href) {
+  const m = String(href || "").match(/\/video\/([^\/?#]+)/i);
+  if (!m) {
+    return "";
+  }
+  const slug = safeDecode(m[1]).trim();
+  if (slug.length < 2 || /^(actor|author|page|tag|category|tags)$/i.test(slug)) {
+    return "";
+  }
+  return slug;
+}
+
+function titleFromSlug(slug) {
+  return safeDecode(slug).replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function cleanCover(url, baseUrl) {
+  let src = decodeEntities(String(url || "").trim());
+  if (!src || src.startsWith("data:") || /placeholder|spinner|avatar|logo/i.test(src)) {
+    return "";
+  }
+  src = absoluteUrl(baseUrl, src);
+  return isHttpUrl(src) ? src : "";
+}
+
+function attrOf(tag, name) {
+  const re = new RegExp("\\s" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", "i");
+  const m = tag.match(re);
+  if (!m) {
+    return "";
+  }
+  return m[1] !== undefined ? m[1] : m[2];
+}
+
+function makeItem(slug, title, cover) {
+  title = truncate(title || titleFromSlug(slug), 200);
+  return {
+    id: host.dramaId(slug),
+    source: host.source,
+    sourceId: slug,
+    title,
+    name: title,
+    cover,
+    totalEpisode: 1,
+    badge: "KBJ",
+    categoryName: "Korean BJ",
+  };
+}
+
+// Each list card is one <article class="loop-video ..."> with its link, title and lazy cover.
 function parseListItems(body, baseUrl) {
-  const document = htmlTree(body);
   const items = [];
   const seen = new Set();
-
-  const anchors = htmlNodes(document, tagged("a"));
-  // 同一卡片的多个链接共用父级扫描结果，避免每条都全子树重扫（goja 慢）。
-  const headingCache = new Map();
-  const coverCache = new Map();
-  const badgeCache = new Map();
-  for (const anchor of anchors) {
-    const rawHref = htmlAttr(anchor, "href");
-    // 先粗筛：非 /video/ 链接（导航/广告/标签）不做地址解析，省 goja 开销。
-    if (rawHref.indexOf("/video/") < 0) continue;
-    const href = absoluteUrl(baseUrl, rawHref);
-    const slug = videoSlugFromHref(href);
-    if (!slug || seen.has(slug.toLowerCase())) {
+  const articleRe = /<article\b[^>]*>([\s\S]*?)<\/article>/gi;
+  let m;
+  while ((m = articleRe.exec(body)) !== null) {
+    const block = m[1];
+    const aMatch = block.match(/<a\b[^>]*href\s*=\s*["']([^"']*\/video\/[^"']+)["'][^>]*>/i);
+    if (!aMatch) {
       continue;
     }
-
-    // 卡片链接自带 title 属性，直接用；没有才扫附近标题（旧版每条都扫，
-    // 卡片里还有大段脚本/样式，goja 全子树扫描是列表解析慢的主因）。
-    let title = htmlAttr(anchor, "title").trim();
-    let parent = anchor.parent;
-    for (let depth = 0; title.length < 4 && depth < 4 && parent; depth++) {
-      let best = headingCache.get(parent);
-      if (best === undefined) {
-        best = "";
-        for (const node of htmlNodesLimited(parent, (n) => n.tag === "h2" || n.tag === "h3" || n.tag === "h4", 300)) {
-          const t = htmlText(node);
-          if (t.length > best.length) best = t;
-        }
-        headingCache.set(parent, best);
-      }
-      if (best.length > title.length && best.length >= 4) title = best;
-      parent = parent.parent;
+    const slug = videoSlugFromHref(aMatch[1]);
+    if (!slug) {
+      continue;
     }
-
+    const key = slug.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    let title = decodeEntities(attrOf(aMatch[0], "title")).trim();
     if (title.length < 2) {
-      title = slug.replace(/[-_]+/g, " ");
+      const header = block.match(/<header\b[^>]*>([\s\S]*?)<\/header>/i);
+      if (header) {
+        title = stripTags(header[1]);
+      }
     }
-    // Skip pure nav
-    if (/^(home|tags|info|login|register|next|prev|page|category|skip)/i.test(title.trim())) {
-      continue;
+    if (title.length < 2) {
+      const alt = block.match(/<img\b[^>]*>/i);
+      if (alt) {
+        title = decodeEntities(attrOf(alt[0], "alt")).trim();
+      }
     }
-
-    seen.add(slug.toLowerCase());
-
     let cover = "";
-    const coverScopes = [anchor];
-    parent = anchor.parent;
-    for (let depth = 0; depth < 4 && parent; depth++) {
-      coverScopes.push(parent);
-      parent = parent.parent;
-    }
-    for (const scope of coverScopes) {
-      let imgs = coverCache.get(scope);
-      if (!imgs) {
-        imgs = htmlNodesLimited(scope, tagged("img"), 300);
-        coverCache.set(scope, imgs);
-      }
-      for (const img of imgs) {
-        const src = firstNonEmpty(
-          htmlAttr(img, "data-src"),
-          htmlAttr(img, "data-lazy-src"),
-          htmlAttr(img, "data-original"),
-          htmlAttr(img, "src")
-        );
-        if (
-          src &&
-          !src.startsWith("data:") &&
-          !/\.gif(\?|$)/i.test(src) &&
-          !/(^|[/_-])(avatar|emoji|icon|logo|ads|spinner|placeholder)([/_.-]|$)/i.test(src)
-        ) {
-          cover = originalCover(coverAddress(absoluteUrl(baseUrl, src)));
-          if (cover) {
-            break;
-          }
-        }
-      }
+    const imgRe = /<img\b[^>]*>/gi;
+    let im;
+    while ((im = imgRe.exec(block)) !== null) {
+      const tag = im[0];
+      cover = cleanCover(
+        firstNonEmpty(attrOf(tag, "data-src"), attrOf(tag, "data-lazy-src"), attrOf(tag, "data-original"), attrOf(tag, "src")),
+        baseUrl
+      );
       if (cover) {
         break;
       }
     }
-
-    // 时长只看卡片内 class=duration 的小节点，不再把整个卡片（含脚本/
-    // 样式文本）拼成字符串再正则。
-    let badge = "";
-    parent = anchor;
-    for (let depth = 0; depth < 3 && parent; depth++) {
-      let dur = badgeCache.get(parent);
-      if (dur === undefined) {
-        dur = "";
-        for (const node of htmlNodesLimited(parent, (n) => htmlClass(n, "duration"), 200)) {
-          dur = parseDurationBadge(htmlText(node));
-          if (dur) break;
-        }
-        badgeCache.set(parent, dur);
-      }
-      if (dur) {
-        badge = dur;
-        break;
-      }
-      parent = parent.parent;
-    }
-
-    items.push({
-      id: host.dramaId(slug),
-      source: host.source,
-      sourceId: slug,
-      title: truncate(title, 200),
-      name: truncate(title, 200),
-      cover,
-      totalEpisode: 1,
-      badge: badge || "KBJ",
-      categoryName: "Korean BJ",
-    });
+    seen.add(key);
+    items.push(makeItem(slug, title, cover));
   }
-
+  if (items.length > 0) {
+    return items;
+  }
+  // Fallback: scan video links anywhere in the page.
+  const linkRe = /<a\b[^>]*href\s*=\s*["']([^"']*\/video\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  while ((m = linkRe.exec(body)) !== null) {
+    const slug = videoSlugFromHref(m[1]);
+    if (!slug || seen.has(slug.toLowerCase())) {
+      continue;
+    }
+    seen.add(slug.toLowerCase());
+    let cover = "";
+    const img = m[2].match(/<img\b[^>]*>/i);
+    if (img) {
+      cover = cleanCover(firstNonEmpty(attrOf(img[0], "data-src"), attrOf(img[0], "src")), baseUrl);
+    }
+    const title = firstNonEmpty(decodeEntities(attrOf(m[0].slice(0, m[0].indexOf(">") + 1), "title")), stripTags(m[2]));
+    items.push(makeItem(slug, title, cover));
+  }
   return items;
 }
 
-function hasMoreFromBody(body) {
-  return (
-    /rel=["']next["']/i.test(body) ||
-    /class=["'][^"']*next[^"']*["']/i.test(body) ||
-    />\s*Next\s*</i.test(body) ||
-    /\/page\/\d+/i.test(body)
-  );
+function hasMoreFromBody(body, page) {
+  if (/<link[^>]+rel=["']next["']/i.test(body)) {
+    return true;
+  }
+  // Search pages have no rel=next; they link the next page from the pagination block.
+  const pag = body.match(/<div class=["']pagination["'][\s\S]*?<\/ul>/i);
+  if (!pag) {
+    return false;
+  }
+  const next = (parseInt(page, 10) || 1) + 1;
+  const re = new RegExp("/page/" + next + "/", "i");
+  return re.test(pag[0]);
 }
 
-function categoryPath(category, page) {
-  page = Math.max(1, parseInt(page, 10) || 1);
-  const entry = categoryList.find((c) => c.id === category);
-  let path = entry ? entry.path : "/";
-  if (category && category !== "latest" && category !== "" && !entry) {
-    path = "/category/" + encodeURIComponent(category) + "/";
+function normalizeCategoryId(category) {
+  category = String(category || "").trim();
+  if (category === "" || category === "all" || category === "latest" || category === "全部" || category === "最新") {
+    return "all";
   }
+  return category;
+}
+
+// The site moved some categories: a few were renamed, others now live under /tag/.
+const categoryAlias = {};
+const categoryRouteMemo = {};
+
+function pagedPath(path, page) {
   if (page <= 1) {
     return path;
   }
   if (path === "/") {
     return "/page/" + page + "/";
   }
-  if (path.indexOf("/?filter=") === 0) {
-    return "/page/" + page + "/" + path.slice(1);
-  }
   return path.replace(/\/?$/, "/") + "page/" + page + "/";
 }
 
-function cleanMediaUrl(u) {
-  u = String(u || "")
-    .trim()
-    .replace(/&amp;/gi, "&")
-    .replace(/\\\//g, "/")
-    .replace(/["']+$/, "");
-  if (u.startsWith("//")) {
-    u = "https:" + u;
+function categoryPath(category, page) {
+  page = Math.max(1, parseInt(page, 10) || 1);
+  category = normalizeCategoryId(category);
+  if (!categoryRouteMemo[category]) {
+    const saved = cacheGet("catroute:" + category);
+    if (saved === "/tag/" + category + "/" || saved === "/category/" + category + "/") {
+      categoryRouteMemo[category] = saved;
+    }
   }
-  return u.replace(/^http:/, "https:");
+  if (categoryRouteMemo[category]) {
+    return pagedPath(categoryRouteMemo[category], page);
+  }
+  if (categoryAlias[category]) {
+    return pagedPath(categoryAlias[category], page);
+  }
+  const entry = categoryList.find((c) => c.id === category);
+  let path = entry ? entry.path : null;
+  if (!path) {
+    path = /^[a-z0-9][a-z0-9-]{0,80}$/i.test(category) ? "/category/" + category + "/" : "/";
+  }
+  return pagedPath(path, page);
 }
 
-function isDirectMedia(url) {
-  const parsed = parseAddress(url);
-  if (!parsed || (parsed.scheme !== "http" && parsed.scheme !== "https")) {
+// Fetch a category page. Some sections live under /tag/ instead of /category/
+// (or the other way round): when the first route is gone (404) or returns an
+// empty archive, try the other route once and remember the one that has items.
+function fetchCategoryPage(category, page) {
+  category = normalizeCategoryId(category);
+  const result = fetchPage(categoryPath(category, page));
+  if (category === "all" || categoryRouteMemo[category] || !/^[a-z0-9][a-z0-9-]{0,80}$/i.test(category)) {
+    return result;
+  }
+  const entry = categoryList.find((c) => c.id === category);
+  const primaryPath = entry ? entry.path : "/category/" + category + "/";
+  const empty = !result.notFound && parseListItems(result.body, result.url).length === 0;
+  if (!result.notFound && !empty) {
+    return result;
+  }
+  let altBase = "";
+  if (primaryPath.indexOf("/category/") === 0) {
+    altBase = "/tag/" + category + "/";
+  } else if (primaryPath.indexOf("/tag/") === 0) {
+    altBase = "/category/" + category + "/";
+  }
+  if (!altBase) {
+    return result;
+  }
+  let alt;
+  try {
+    alt = fetchPage(pagedPath(altBase, page));
+  } catch (e) {
+    return result;
+  }
+  if (alt.notFound || parseListItems(alt.body, alt.url).length === 0) {
+    return result;
+  }
+  categoryRouteMemo[category] = altBase;
+  try {
+    cacheSet("catroute:" + category, altBase, 24 * 60 * 60 * 1000);
+  } catch (e) {}
+  return alt;
+}
+
+// ---------------------------------------------------------------- detail / players
+
+function playerSection(body) {
+  const start = body.indexOf('<div class="video-player"');
+  if (start < 0) {
+    return body;
+  }
+  let end = body.indexOf('<div class="clear">', start);
+  if (end < 0) {
+    end = Math.min(body.length, start + 20000);
+  }
+  return body.slice(start, end);
+}
+
+// Some posts carry an empty VOE id (".../e//"); that embed can never play.
+function isBrokenEmbed(url) {
+  return /\/e\/*(?:[?#].*)?$/i.test(String(url || ""));
+}
+
+function isSiteHost(hostName) {
+  if (!hostName) {
     return false;
   }
-  return /\.(?:m3u8|mp4)$/i.test(String(parsed.path || ""));
+  return siteCandidates.some((base) => hostnameOf(base) === hostName) || hostName === "player.koreanbj.club";
 }
 
-function isUnsignedWaifu(url) {
-  // waifugifs 直链无签名 403，必须经 splay.php 播放器页换带 md5/expires 的签名链。
-  return /waifugifs\.com/i.test(url) && !/[?&]md5=/i.test(url);
-}
-
-function embedParamMedia(url) {
-  // 31cek: /embed/kbj.php?url=<mp4>&poster=...
-  // splay: /embed/splay.php?v=<urlencoded mp4>&poster=...
-  const parsed = parseAddress(url);
-  if (!parsed) {
-    return "";
-  }
-  const query = String(parsed.query || "");
-  for (const pair of query.split("&")) {
-    const eq = pair.indexOf("=");
-    if (eq <= 0) {
-      continue;
-    }
-    const key = pair.slice(0, eq).toLowerCase();
-    if (key !== "url" && key !== "v" && key !== "file") {
-      continue;
-    }
-    let value = pair.slice(eq + 1);
-    try {
-      value = decodeURIComponent(value);
-    } catch (error) {}
-    value = cleanMediaUrl(value);
-    if (isDirectMedia(value)) {
-      return value;
-    }
-  }
-  return "";
-}
-
-function extractMediaFromBody(body, pageUrl) {
-  body = String(body || "").replace(/\\\//g, "/");
-  const direct = [];
-  const embeds = [];
-  const push = (raw) => {
-    let u = cleanMediaUrl(raw);
-    if (!u) {
+// Returns the player sources found on a detail page, best first.
+function findPlayers(body, pageUrl) {
+  const section = playerSection(body);
+  const found = [];
+  const push = (kind, url) => {
+    if (isBrokenEmbed(url)) {
       return;
     }
-    if (!/^https?:\/\//i.test(u)) {
-      u = absoluteUrl(pageUrl || siteBase() + "/", u);
-    }
-    if (!httpAddress(u)) {
-      return;
-    }
-    if (/test-videos\.co\.uk|bigbuckbunny|\/trailers\/|gravatar\.com/i.test(u)) {
-      return;
-    }
-    const parsedPath = String((parseAddress(u) || {}).path || "");
-    if (/\.(?:webm|gif|jpe?g|png|webp)$/i.test(parsedPath)) {
-      return;
-    }
-    const param = embedParamMedia(u);
-    if (param && direct.indexOf(param) < 0) {
-      direct.push(param);
-    }
-    const list = isDirectMedia(u) ? direct : embeds;
-    if (list.indexOf(u) < 0) {
-      list.push(u);
+    if (url && !found.some((f) => f.url === url)) {
+      found.push({ kind, url });
     }
   };
-
-  for (const u of voeDecode(body)) push(u);
+  const iframes = [];
+  const iframeRe = /<iframe\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi;
   let m;
-  const createdRe =
-    /(?:setAttribute\(\s*["']src["']\s*,|\.src\s*=|contentURL["']?\s*[:=])\s*["']([^"']+)["']/gi;
-  while ((m = createdRe.exec(body)) !== null) {
-    if (/\/(?:embed|e)\/|\.(?:m3u8|mp4)(?:\?|$)|31cek|voe\.|dood\.|streamtape|io12379/i.test(m[1])) {
-      push(m[1]);
+  while ((m = iframeRe.exec(section)) !== null) {
+    iframes.push(absoluteUrl(pageUrl, m[1]));
+  }
+  // 1. direct <video><source src="...mp4">
+  const sourceRe = /<(?:source|video)\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi;
+  while ((m = sourceRe.exec(section)) !== null) {
+    const u = absoluteUrl(pageUrl, m[1]);
+    if (/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(u)) {
+      push("direct", u);
     }
   }
-  const iframeRe =
-    /<iframe[^>]+(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi;
-  while ((m = iframeRe.exec(body)) !== null) {
-    push(m[1]);
+  // 2. embeds that carry the file or token in their query
+  const octs = iframes.filter((u) => /\/embed\/oct\d*-?play\.php/i.test(u) && queryParam(u, "token"));
+  const siteHost = hostnameOf(pageUrl) || hostnameOf(getBase());
+  octs.sort((a, b) => (hostnameOf(b) === siteHost ? 1 : 0) - (hostnameOf(a) === siteHost ? 1 : 0));
+  for (const u of iframes) {
+    if (/\/embed\/splay\.php/i.test(u)) {
+      push("splay", u);
+    } else if (/\/embed\/oct\d*-?play\.php/i.test(u) && queryParam(u, "token")) {
+      push("oct", octs[0]);
+    } else if (/\/embed\/kbj\.php/i.test(u) && /\.(?:mp4|m3u8)/i.test(queryParam(u, "url"))) {
+      push("kbjphp", u);
+    } else if (/\/embed\/[a-z0-9_-]+\.php(?:[?#]|$)/i.test(u) && isSiteHost(hostnameOf(u))) {
+      // Site player pages (trial.php, tt_plyr.php, ...): the embed page itself
+      // carries the playlist address, whatever name the site gives it next.
+      push("siteembed", u);
+    }
   }
-  // Player 1 / Player 2 脚本变量
-  const playerVarRe = /(?:selfhostURL|embedURL)\s*=\s*["']([^"']+)["']/gi;
-  while ((m = playerVarRe.exec(body)) !== null) {
-    push(m[1]);
+  // 3. VOE style embeds (iframe injected by script on click)
+  const jsRe = /setAttribute\(\s*["']src["']\s*,\s*["'](https?:\/\/[^"']+)["']/gi;
+  while ((m = jsRe.exec(section)) !== null) {
+    push("embed", decodeEntities(m[1]));
   }
-  // 播放器域名直链（31cek 为本站专用播放器，voe/dood/streamtape 同理）
-  const embedRe =
-    /https?:\/\/(?:[a-z0-9-]+\.)?(?:31cek\.xyz|voe\.sx|jilliadesk\.com|dood\.(?:ws|to|watch|so)|streamtape\.com|io12379storege\.xyz|kbjclub\.club)\/[^\s"'<>\\]+/gi;
-  while ((m = embedRe.exec(body)) !== null) {
-    push(m[0]);
+  const cu = body.match(/"contentURL"\s*:\s*"(https?:\/\/[^"]+)"/i);
+  if (cu) {
+    push("embed", cu[1].replace(/\\\//g, "/"));
   }
-  const m3u8Re = new RegExp(m3u8Pattern.source, "gi");
-  while ((m = m3u8Re.exec(body)) !== null) {
-    push(m[0]);
+  for (const u of iframes) {
+    if (!found.some((f) => f.url === u)) {
+      push("embed", u);
+    }
   }
-  const mp4Re = new RegExp(mp4Pattern.source, "gi");
-  while ((m = mp4Re.exec(body)) !== null) {
-    push(m[0]);
-  }
-  // data-src / source tags / JS 里 source.src = "..."
-  const sourceRe = /<(?:source|video)[^>]+(?:src|data-src)=["']([^"']+)["']/gi;
-  while ((m = sourceRe.exec(body)) !== null) {
-    push(m[1]);
-  }
-  const fileRe = /(?:file|source|src)\s*[:=]\s*["'](https?:\/\/[^"']+\.(?:m3u8|mp4)[^"']*)["']/gi;
-  while ((m = fileRe.exec(body)) !== null) {
-    push(m[1]);
-  }
-
-  return direct.concat(embeds);
+  return found;
 }
 
-function fetchEmbedBody(embedUrl, referer) {
-  // 必须 followRedirects：VOE embed（io12379storege.xyz/e/...）302 到轮换
-  // 域名，不跟随核心直接报重定向异常；目标域名已在 resolveEmbed 里先登记
-  // （或已静态声明），校验才放行。指纹/直连/fetchText 三路都试。
-  const headers = {
-    "User-Agent": userAgent,
-    Referer: referer || siteBase() + "/",
-    Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9,ko;q=0.8",
+// Media result in the exact shape of the device-verified KanAV module:
+// {url, referer: <full player page>, credentials:{userAgent, referer, origin}}.
+// Deliberately NOT used here:
+// - host.finishMedia: the host fetches the playlist with only url+referer
+//   (credentials are not injected), and 1.0.5 still failed on device with it.
+//   KanAV returns the signed m3u8 + credentials and lets the player fetch it.
+// - allowDynamicHost(media host): registering the media host (or listing it
+//   in manifest hosts) pulls playlist/segment requests into the browser-
+//   fingerprint transport, which rewrites UA/headers. KanAV segments play
+//   over the plain connection with credentials headers; media hosts are
+//   therefore kept out of manifest hosts and dynamic hosts alike. The
+//   fingerprint stays for site/embed pages only.
+function mediaResult(url, referer, playlist) {
+  const finalUrl = url.replace(/^http:/i, "https:");
+  const ref = referer || getBase() + "/";
+  const result = {
+    url: finalUrl,
+    referer: ref,
+    credentials: {
+      userAgent,
+      referer: ref,
+      origin: originOf(ref),
+    },
   };
-  for (const direct of [false, true]) {
+  if (playlist) {
+    result.playlist = playlist;
+  }
+  return result;
+}
+
+function resolveSplay(embedUrl, pageUrl) {
+  const res = fetchExternal(embedUrl, pageUrl || getBase() + "/");
+  const body = res.body;
+  let m = body.match(/<video\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/i) || body.match(/<source\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/i);
+  if (m) {
+    const u = absoluteUrl(embedUrl, m[1]);
+    if (/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(u)) {
+      return mediaResult(u, embedUrl);
+    }
+  }
+  m = body.match(/https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?/i);
+  if (m) {
+    return mediaResult(decodeEntities(m[0]), embedUrl);
+  }
+  return null;
+}
+
+// Fetch a site-hosted playlist and return its text when it really is one.
+// Follows one redirect hop manually (fetchExternal does not follow), so a
+// playlist endpoint that 302s to the real .m3u8 still validates.
+function checkSitePlaylist(url, referer) {
+  try {
+    let pl = fetchExternal(url, referer);
+    if (pl.status >= 300 && pl.status < 400 && pl.location) {
+      pl = fetchExternal(absoluteUrl(url, pl.location), referer);
+    }
+    const text = String(pl.body || "").trim();
+    if (pl.status === 200 && text.indexOf("#EXTM3U") === 0) {
+      return text;
+    }
+  } catch (e) {}
+  return "";
+}
+
+// Open a site player page (/embed/trial.php, /embed/tt_plyr.php, /embed/splay.php)
+// and pull the playlist/file address out of it. The templates set it as
+// var/let/const src = "/hdv2/<id>.m3u8" (or /ts/...), or a <video>/<source> tag.
+function resolveSiteEmbed(embedUrl, pageUrl) {
+  const res = fetchExternal(embedUrl, pageUrl || getBase() + "/");
+  if (res.status !== 200) {
+    return null;
+  }
+  const body = res.body;
+  const referer = embedUrl;
+  // tt_plyr now points src at a playlist endpoint without an .m3u8 suffix
+  // (/embed/recordplay.php?id=...&q=3); accept any src the player loads.
+  let m = body.match(/(?:var|let|const)\s+src\s*=\s*["']([^"']+)["']/i);
+  if (m && !/^(?:data:|javascript:)/i.test(m[1])) {
+    const srcUrl = absoluteUrl(embedUrl, m[1]);
+    if (/\.mp4(?:[?#]|$)/i.test(srcUrl)) {
+      return mediaResult(srcUrl, referer);
+    }
+    // Playlist (trial /hdv2/*.m3u8, tt_plyr /ts/*.m3u8 or recordplay.php):
+    // validate it here instead of handing the player a dead endpoint.
+    // tt_plyr sources are partly gone upstream (recordplay answers 500
+    // "No sources found", /ts/ answers 403 on every mirror).
+    // On failure return null and let other players / a clean error take
+    // over. Do NOT attach mirror variants: 1.0.7 returned the dead
+    // endpoint plus five mirror routes, player recovery then hammered
+    // every site mirror with 403 playlist requests, and afterwards even
+    // previously playable videos failed on device (host per-host 403
+    // streak/backoff plus site-side rate limiting). A bad video must
+    // fail in isolation without touching global state or other plays.
+    // Validation runs on the device egress, so a playlist that fails
+    // here would fail in the player on the same egress anyway.
+    const checked = checkSitePlaylist(srcUrl, embedUrl);
+    if (checked) {
+      return mediaResult(srcUrl, referer, checked);
+    }
+    return null;
+  }
+  m = body.match(/<(?:video|source)\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/i);
+  if (m) {
+    const u = absoluteUrl(embedUrl, m[1]);
+    if (/\.(?:mp4|m3u8)(?:[?#]|$)/i.test(u)) {
+      return mediaResult(u, referer);
+    }
+  }
+  m = body.match(/["'](\/[^"']+\.(?:m3u8|mp4)(?:\?[^"']*)?)["']/i);
+  if (m) {
+    return mediaResult(absoluteUrl(embedUrl, m[1]), referer);
+  }
+  m = body.match(/https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?/i);
+  if (m) {
+    return mediaResult(decodeEntities(m[0]), referer);
+  }
+  return null;
+}
+
+function resolveOct(embedUrl) {
+  const token = queryParam(embedUrl, "token");
+  const origin = originOf(embedUrl);
+  if (!token || !origin) {
+    return null;
+  }
+  return mediaResult(origin + "/embed/ppcheck-prox.php?pp=" + encodeURIComponent(token), embedUrl);
+}
+
+function resolveKbjPhp(embedUrl) {
+  const file = queryParam(embedUrl, "url");
+  if (!/^https?:\/\//i.test(file)) {
+    return null;
+  }
+  return mediaResult(file, embedUrl);
+}
+
+// ---- VOE decoding (rot13 -> strip markers -> base64 -> shift -3 -> reverse -> base64 -> JSON)
+function rot13(text) {
+  return text.replace(/[a-zA-Z]/g, (c) => {
+    const base = c <= "Z" ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+}
+
+function b64ToLatin1(text) {
+  let t = String(text || "").replace(/[^A-Za-z0-9+\/=]/g, "");
+  while (t.length % 4 !== 0) {
+    t += "=";
+  }
+  const bytes = host.base64Decode(t);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+function b64ToUtf8(text) {
+  let t = String(text || "").replace(/[^A-Za-z0-9+\/=]/g, "");
+  while (t.length % 4 !== 0) {
+    t += "=";
+  }
+  return host.utf8Decode(host.base64Decode(t));
+}
+
+function decodeVoe(body) {
+  const blocks = [];
+  const re = /<script[^>]*type\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(body)) !== null) {
+    blocks.push(m[1].trim());
+  }
+  for (const block of blocks) {
     try {
-      const res = host.fetch({
-        url: embedUrl,
-        method: "GET",
-        direct,
-        followRedirects: true,
-        timeoutMs: 6000,
-        headers,
-      });
-      const body = String((res && res.body) || "");
-      if (body.length >= 200 && !/just a moment|cf-browser-verification/i.test(body.slice(0, 2500))) {
-        if (res && res.url) registerDynamicHosts([res.url]);
-        return body;
+      const parsed = JSON.parse(block);
+      const enc = Array.isArray(parsed) ? String(parsed[0] || "") : "";
+      if (!enc) {
+        continue;
       }
-    } catch (error) {}
+      let t = rot13(enc);
+      for (const p of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) {
+        t = t.split(p).join("_");
+      }
+      t = t.split("_").join("");
+      const step1 = b64ToLatin1(t);
+      let step2 = "";
+      for (let i = 0; i < step1.length; i++) {
+        step2 += String.fromCharCode(step1.charCodeAt(i) - 3);
+      }
+      const step3 = step2.split("").reverse().join("");
+      const data = JSON.parse(b64ToUtf8(step3));
+      if (data && (data.source || data.direct_access_url)) {
+        return data;
+      }
+    } catch (e) {}
+  }
+  // Older VOE pages: plain sources
+  const hls = body.match(/["']hls["']\s*:\s*["']([^"']+)["']/i);
+  if (hls) {
+    let u = hls[1];
+    if (!/^https?:/i.test(u)) {
+      try {
+        u = host.utf8Decode(host.base64Decode(u));
+      } catch (e) {}
+    }
+    if (/^https?:/i.test(u)) {
+      return { source: u };
+    }
+  }
+  const mp4 = body.match(/https?:\/\/[^\s"'<>\\]+\.mp4(?:\?[^\s"'<>\\]*)?/i);
+  if (mp4 && !/bigbuckbunny|test-videos/i.test(mp4[0])) {
+    return { direct_access_url: mp4[0] };
+  }
+  return null;
+}
+
+function redirectTarget(res, currentUrl) {
+  if (res.status >= 300 && res.status < 400 && res.location) {
+    return absoluteUrl(currentUrl, res.location);
+  }
+  if (res.status === 200 && /Redirecting/i.test(res.body.slice(0, 600))) {
+    const m = res.body.match(/window\.location\.href\s*=\s*["'](https?:\/\/[^"']+)["']/i);
+    if (m) {
+      return m[1];
+    }
+  }
+  return "";
+}
+
+// Validate an HLS master via host.fetchPlaylist (credentials injected).
+// Returns playlist text on success, "" when the line is dead, null when the
+// host has no fetchPlaylist so the caller keeps the proven order.
+function checkHostPlaylist(url, referer) {
+  if (typeof host.fetchPlaylist !== "function") {
+    return null;
   }
   try {
-    const result = host.fetchText({
-      url: embedUrl,
-      referer: referer || siteBase() + "/",
-      userAgent,
+    const result = host.fetchPlaylist({
+      url,
+      referer,
+      credentials: { userAgent, referer, origin: originOf(referer) },
     });
-    return String((result && result.body) || "");
-  } catch (error) {
+    const text = String((result && result.playlist) || "").trim();
+    return text.indexOf("#EXTM3U") === 0 ? text : "";
+  } catch (e) {
     return "";
   }
 }
 
-function redirectTarget(embedUrl, referer) {
-  // 用 noRedirect 抓 Location 发现跳转目标。不能只靠 resolveRedirects：
-  // 它走直连 HEAD（不走指纹/模块代理），真机上常被 Cloudflare 拦或超时，
-  // 目标域名没登记，后面 fetch/fetchText 全被核心校验拦下，表现为
-  // 「未解析到可播放地址」（Kpop Deepfake 全是 VOE embed，中招最明显）。
-  const headers = {
-    "User-Agent": userAgent,
-    Referer: referer || siteBase() + "/",
-    Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-  };
-  for (const direct of [false, true]) {
+function resolveVoe(embedUrl) {
+  let current = embedUrl;
+  let referer = getBase() + "/";
+  for (let hop = 0; hop < 4; hop++) {
+    let res;
     try {
-      const res = host.fetch({
-        url: embedUrl,
-        method: "GET",
-        direct,
-        noRedirect: true,
-        anyStatus: true,
-        timeoutMs: 5000,
-        headers,
-      });
-      const all = (res && res.headers) || {};
-      let location = "";
-      for (const key of Object.keys(all)) {
-        if (key.toLowerCase() === "location") {
-          const value = all[key];
-          location = Array.isArray(value) ? String(value[0] || "") : String(value || "");
-          break;
-        }
+      res = fetchExternal(current, referer);
+    } catch (e) {
+      if (!allowDynamicHost(current)) {
+        throw e;
       }
-      if (location) {
-        return { target: absoluteUrl(embedUrl, cleanMediaUrl(location)), body: "" };
-      }
-      if (res && res.url && res.url !== embedUrl) {
-        return { target: res.url, body: "" };
-      }
-      // 没跳转且拿到页面正文：直接复用，不再让 fetchEmbedBody 重抓一遍
-      // （旧版起播要把同一播放器页抓两遍）。
-      const body = String((res && res.body) || "");
-      if (res && res.status === 200 && body.length >= 200 &&
-          !/just a moment|cf-browser-verification/i.test(body.slice(0, 2500))) {
-        return { target: "", body };
-      }
-    } catch (error) {}
-  }
-  return { target: "", body: "" };
-}
-
-function mediaFromEmbedBody(body, pageUrl) {
-  if (!body) return "";
-  for (const u of extractMediaFromBody(body, pageUrl)) {
-    if (isDirectMedia(u) && !isUnsignedWaifu(u)) {
-      registerDynamicHosts([u]);
-      return u;
+      res = fetchExternal(current, referer);
     }
-  }
-  return "";
-}
-
-function resolveEmbed(embedUrl, referer) {
-  const param = embedParamMedia(embedUrl);
-  if (param && !isUnsignedWaifu(param)) {
-    return param;
-  }
-  // 逐跳发现跳转：每跳先登记目标域名，再抓播放器页。
-  const queue = [embedUrl];
-  const seen = new Set(queue);
-  for (let hop = 0; hop < 4 && queue.length > 0; hop++) {
-    const current = queue.shift();
-    const jump = redirectTarget(current, referer);
-    if (jump.body) {
-      const resolved = mediaFromEmbedBody(jump.body, current);
-      if (resolved) return resolved;
-    }
-    const target = jump.target;
-    if (target && target !== current) {
-      registerDynamicHosts([target]);
-      const resolved = mediaFromEmbedBody(fetchEmbedBody(target, referer), target);
-      if (resolved) return resolved;
-      if (!seen.has(target)) {
-        seen.add(target);
-        queue.push(target);
-      }
-      // 已知跳转目标时 current 只是跳转器，再抓它等于重复抓 target，跳过。
+    const next = redirectTarget(res, current);
+    if (next && next !== current) {
+      referer = originOf(current) + "/";
+      current = next;
       continue;
     }
-    if (!jump.body) {
-      const resolved = mediaFromEmbedBody(fetchEmbedBody(current, referer), current);
-      if (resolved) return resolved;
+    if (res.status === 404 || res.status === 410) {
+      // VOE file deleted upstream (embed redirects to the current VOE domain
+      // and answers 404 "Not found"): no line can ever play. Signal it
+      // distinctly so resolveMedia reports it plainly instead of handing
+      // the dead embed to the WebView fallback, which black-screens.
+      const err = new Error("SOURCE_DELETED");
+      err.sourceDeleted = true;
+      throw err;
+    }
+    if (res.status !== 200) {
+      return null;
+    }
+    const data = decodeVoe(res.body);
+    if (!data) {
+      return null;
+    }
+    const pageUrl = res.url || current;
+    const hls = String(data.source || "");
+    const mp4 = String(data.direct_access_url || "");
+    if (!hls && !mp4) {
+      return null;
+    }
+    // VOE signed URLs bind the egress ASN/IP class (params s/e/asn/i), so a
+    // line minted on one exit can be refused on another: playback was
+    // intermittent on device (worked, then stopped). Validate the HLS
+    // master through the host playlist fetch (credentials injected) before
+    // returning it; if it does not answer, put the mp4 direct link first
+    // and keep HLS as the fallback route instead.
+    if (hls && mp4 && hls !== mp4) {
+      const playlist = checkHostPlaylist(hls, pageUrl);
+      if (playlist) {
+        const media = mediaResult(hls, pageUrl, playlist);
+        media.variants = [mediaResult(mp4, pageUrl)];
+        return media;
+      }
+      if (playlist === null) {
+        // Host cannot validate (older host): keep the device-proven order.
+        const media = mediaResult(hls, pageUrl);
+        media.variants = [mediaResult(mp4, pageUrl)];
+        return media;
+      }
+      const media = mediaResult(mp4, pageUrl);
+      media.variants = [mediaResult(hls, pageUrl)];
+      return media;
+    }
+    return mediaResult(hls || mp4, pageUrl);
+  }
+  return null;
+}
+
+function resolvePlayer(player, pageUrl) {
+  switch (player.kind) {
+    case "direct":
+      return mediaResult(player.url, getBase() + "/");
+    case "oct":
+      return resolveOct(player.url);
+    case "playlist":
+      return mediaResult(player.url, originOf(player.url) + "/");
+    case "kbjphp":
+      return resolveKbjPhp(player.url);
+    case "splay":
+      return resolveSplay(player.url, pageUrl);
+    case "siteembed":
+      return resolveSiteEmbed(player.url, pageUrl);
+    default: {
+      const u = player.url;
+      if (/\.(?:mp4|m3u8)(?:\?|$)/i.test(u)) {
+        return mediaResult(u, getBase() + "/");
+      }
+      if (/\/embed\/ppcheck-prox\.php/i.test(u)) {
+        return mediaResult(u, originOf(u) + "/");
+      }
+      if (isBrokenEmbed(u)) {
+        return null;
+      }
+      if (/\/embed\/splay\.php/i.test(u)) {
+        return resolveSplay(u, pageUrl);
+      }
+      if (/\/embed\/[a-z0-9_-]+\.php(?:[?#]|$)/i.test(u) && isSiteHost(hostnameOf(u))) {
+        return resolveSiteEmbed(u, pageUrl);
+      }
+      if (/\/embed\/oct\d*-?play\.php/i.test(u) && queryParam(u, "token")) {
+        return resolveOct(u);
+      }
+      if (/dood\.(?:ws|to|watch|so|la|re)\//i.test(u) || /streamtape\.com\//i.test(u)) {
+        return resolveLegacyHost(u);
+      }
+      // One retry: VOE embed fetches intermittently fail/rate-limit, and a
+      // fresh fetch also mints a fresh signed line for the current egress.
+      return resolveVoe(u) || resolveVoe(u);
     }
   }
-  // 最后再用 resolveRedirects 兜底（本地/部分网络下 HEAD 能通）。
+}
+
+// dood / streamtape keep their old handling: try to read a direct file, else WebView fallback.
+function resolveLegacyHost(embedUrl) {
   try {
-    const jumps = host.resolveRedirects([embedUrl]) || [];
-    registerDynamicHosts(jumps.concat([embedUrl]));
-    for (const jump of jumps) {
-      if (jump && jump !== embedUrl) {
-        const resolved = mediaFromEmbedBody(fetchEmbedBody(jump, referer), jump);
-        if (resolved) return resolved;
-      }
+    const res = fetchExternal(embedUrl, getBase() + "/");
+    const m = res.body.match(/https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)[^\s"'<>\\]*/i);
+    if (m) {
+      return mediaResult(m[0], embedUrl);
     }
-  } catch (error) {}
-  return "";
+  } catch (e) {}
+  return null;
 }
 
-function probeMedia(url, referer) {
-  // 直链先探活：自托管 uploads 在 live 镜像 404、onlyfanleaks 个别失效，
-  // 探不到就换下一个候选/embed，不把死链交给播放器。
-  // 直连与指纹两路都试：真机直连被拦时指纹路可能通，反之亦然。
-  registerDynamicHosts([url]);
-  const remembered = String(host.loadState("route") || "");
-  const routes = remembered === "finger" ? [false, true] : [true, false];
-  for (const direct of routes) {
-    try {
-      const res = host.fetch({
-        url,
-        method: "GET",
-        direct,
-        followRedirects: true,
-        anyStatus: true,
-        timeoutMs: 4000,
-        limit: 8192,
-        headers: {
-          "User-Agent": userAgent,
-          Referer: referer || siteBase() + "/",
-          Range: "bytes=0-1023",
-        },
-      });
-      if (res && (res.status === 200 || res.status === 206)) {
-        return true;
-      }
-    } catch (error) {}
+function detailPath(sourceId) {
+  const encoded = encodeURIComponent(sourceId).replace(/%2F/gi, "/");
+  return "/video/" + encoded + "/";
+}
+
+function loadDetailPage(sourceId) {
+  const result = fetchPage(detailPath(sourceId));
+  if (result.notFound) {
+    throw new Error("视频不存在或已删除");
   }
-  return false;
+  return result;
 }
 
-function selfHostVariants(url) {
-  // 自托管 mp4 只在 club 主站有，live 镜像 404；逐个主机试。
-  const m = String(url || "").match(
-    /^https?:\/\/(?:[a-z0-9-]+\.)?(?:koreanbj\.(?:live|club)|kbjclub\.club)(\/wp-content\/uploads\/.+\.mp4(?:\?.*)?)$/i
-  );
-  if (!m) return [url];
-  return [
-    "https://ww1.koreanbj.club" + m[1],
-    "https://koreanbj.club" + m[1],
-    "https://kbjclub.club" + m[1],
-    url,
-  ].filter((u, i, a) => a.indexOf(u) === i);
+function rememberPlayers(sourceId, players, pageUrl) {
+  try {
+    cacheSet("players:v5:" + sourceId, JSON.stringify({ players, pageUrl }), 10 * 60 * 1000);
+  } catch (e) {}
+}
+
+function recallPlayers(sourceId) {
+  const raw = cacheGet("players:v5:" + sourceId);
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
 }
 
 function parseDetail(body, sourceId, pageUrl) {
-  const document = htmlTree(body);
-  let title = "";
-  for (const h1 of htmlNodes(document, tagged("h1"))) {
-    const t = htmlText(h1);
-    if (t.length > 2) {
-      title = t;
-      break;
-    }
-  }
-  if (!title) {
-    for (const h2 of htmlNodes(document, tagged("h2"))) {
-      const t = htmlText(h2);
-      if (t.length > 2) {
-        title = t;
-        break;
-      }
-    }
-  }
   const meta = {};
-  for (const node of htmlNodes(document, tagged("meta"))) {
-    const key = firstNonEmpty(htmlAttr(node, "property"), htmlAttr(node, "name"));
-    const value = htmlAttr(node, "content").trim();
-    if (key && value) {
+  const metaRe = /<meta\b[^>]*>/gi;
+  let m;
+  while ((m = metaRe.exec(body)) !== null) {
+    const key = firstNonEmpty(attrOf(m[0], "property"), attrOf(m[0], "name"));
+    const value = decodeEntities(attrOf(m[0], "content")).trim();
+    if (key && value && !meta[key]) {
       meta[key] = value;
     }
   }
-  title = truncate(
-    firstNonEmpty(title, meta["og:title"], meta["twitter:title"]).replace(/\s*[–—|-]\s*Korean\s*BJ.*$/i, "").trim(),
-    240
-  ) || sourceId;
-
-  let cover = originalCover(coverAddress(meta["og:image"], meta["twitter:image"]));
-  if (!cover) {
-    for (const img of htmlNodes(document, tagged("img"))) {
-      const src = firstNonEmpty(htmlAttr(img, "data-src"), htmlAttr(img, "src"));
-      if (src && /wp-content\/uploads/i.test(src) && !/avatar|emoji|icon/i.test(src)) {
-        cover = originalCover(coverAddress(absoluteUrl(pageUrl, src)));
-        if (cover) {
-          break;
-        }
-      }
+  let title = "";
+  const h1 = body.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  if (h1) {
+    title = stripTags(h1[1]);
+  }
+  if (!title) {
+    const t = body.match(/<article\b[\s\S]*?<header\b[^>]*>[\s\S]*?<title>([\s\S]*?)<\/title>/i);
+    if (t) {
+      title = stripTags(t[1]);
     }
   }
+  title =
+    truncate(
+      firstNonEmpty(title, meta["og:title"], meta["twitter:title"])
+        .replace(/\s*[–—|-]\s*Korean\s*BJ.*$/i, "")
+        .trim(),
+      240
+    ) || titleFromSlug(sourceId);
+
+  let cover = cleanCover(firstNonEmpty(meta["og:image"], meta["twitter:image"]), pageUrl);
 
   let onlineDate = normalizeDate(meta["article:published_time"] || "");
   if (!onlineDate) {
-    for (const t of htmlNodes(document, tagged("time"))) {
-      onlineDate = normalizeDate(htmlAttr(t, "datetime") || htmlText(t));
-      if (onlineDate) {
-        break;
-      }
+    const time = body.match(/<time\b[^>]*datetime\s*=\s*["']([^"']+)["']/i);
+    if (time) {
+      onlineDate = normalizeDate(time[1]);
     }
-  }
-  if (!onlineDate) {
-    onlineDate = normalizeDate(body.slice(0, 8000));
   }
 
   const tags = [];
-  for (const a of htmlNodes(document, tagged("a"))) {
-    const href = htmlAttr(a, "href");
-    if (/\/(?:tag|category|actor)\//i.test(href)) {
-      const t = htmlText(a);
-      if (t && t.length < 40 && tags.indexOf(t) < 0) {
-        tags.push(t);
-      }
+  const tagRe = /<a\b[^>]*href\s*=\s*["'][^"']*\/(?:tag|category|actor)\/[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  while ((m = tagRe.exec(body)) !== null) {
+    const t = stripTags(m[1]);
+    if (t && t.length < 40 && tags.indexOf(t) < 0) {
+      tags.push(t);
     }
   }
 
-  const mediaCandidates = extractMediaFromBody(body, pageUrl);
-  let primaryMedia = "";
-  for (const u of mediaCandidates) {
-    if (isDirectMedia(u) && !isUnsignedWaifu(u)) {
-      primaryMedia = u;
-      break;
+  const players = findPlayers(body, pageUrl);
+  rememberPlayers(sourceId, players, pageUrl);
+  let primary = "";
+  if (players.length > 0) {
+    const p = players[0];
+    if (p.kind === "direct") {
+      primary = p.url;
+    } else if (p.kind === "oct") {
+      const r = resolveOct(p.url);
+      primary = r ? r.url : "";
+    } else if (p.kind === "kbjphp") {
+      const r = resolveKbjPhp(p.url);
+      primary = r ? r.url : "";
+    } else {
+      primary = p.url;
     }
-  }
-  if (!primaryMedia) {
-    // 无签名直链（如 waifugifs）不能直接播，章节带 embed 页，
-    // resolveMedia 时再经播放器页换签名链。
-    for (const u of mediaCandidates) {
-      if (!isDirectMedia(u)) {
-        primaryMedia = u;
-        break;
-      }
-    }
-  }
-  if (!primaryMedia && mediaCandidates.length > 0) {
-    primaryMedia = mediaCandidates[0];
   }
 
   const drama = {
@@ -1003,7 +1155,6 @@ function parseDetail(body, sourceId, pageUrl) {
     releaseStatus: "finished",
     badge: "KBJ",
   };
-
   const chapters = [
     {
       id: host.chapterId(sourceId, "1"),
@@ -1011,31 +1162,41 @@ function parseDetail(body, sourceId, pageUrl) {
       title: "播放",
       currentEpisode: 1,
       pageUrl,
-      videoUrl: primaryMedia || "",
+      videoUrl: primary,
     },
   ];
+  return { drama, chapters };
+}
 
-  return { drama, chapters, mediaCandidates };
+function sourceIdFromTask(task) {
+  const chapter = task.chapter || {};
+  const fromChapter = String(chapter.id || "");
+  const dramaId = String(task.dramaId || task.dramaID || "");
+  let id = dramaId;
+  if (!id && fromChapter) {
+    id = fromChapter;
+  }
+  const parts = id.split(":");
+  if (parts.length >= 2) {
+    let rest = parts.slice(1);
+    if (!dramaId && rest.length >= 2) {
+      rest = rest.slice(0, rest.length - 1);
+    }
+    return rest.join(":").trim();
+  }
+  return "";
 }
 
 module.exports = {
-  coverAddress(drama, sourceId) {
-    const cover = originalCover(coverAddress(drama && drama.cover));
-    if (cover) {
-      return cover;
-    }
-    if (sourceId) {
-      const path =
-        "/video/" + encodeURIComponent(sourceId).replace(/%2F/gi, "/") + "/";
-      const result = fetchPage(path);
-      const parsed = parseDetail(result.body, sourceId, result.url);
-      return (parsed && parsed.drama && parsed.drama.cover) || "";
-    }
-    return "";
-  },
-
   validCategory(category) {
-    return !category || categoryList.some((c) => c.id === category);
+    category = normalizeCategoryId(category);
+    if (category === "all") {
+      return true;
+    }
+    // Only listed categories are valid. Removed ones (winktv, bj-dance, asmr,
+    // kbj-couples) must report invalid so the app drops their stale tabs
+    // instead of keeping empty partitions from the old version.
+    return categoryList.some((c) => c.id === category);
   },
 
   categories() {
@@ -1044,23 +1205,25 @@ module.exports = {
 
   catalogPage(page, category) {
     page = Math.max(1, parseInt(page, 10) || 1);
-    category = category || "latest";
-    // 目录短时内存缓存：切分区/翻页回来直接出，不重拉整页（2 分钟过期，
-    // 新内容延迟最多 2 分钟；空结果不缓存）。
-    const cacheKey = "catalog:" + category + ":" + page;
+    category = normalizeCategoryId(category);
     try {
-      const cached = host.cacheGet(cacheKey);
-      if (cached) return JSON.parse(cached);
-    } catch (error) {}
-    const path = categoryPath(category, page);
-    const result = fetchPage(path);
-    const items = parseListItems(result.body, result.url);
-    const hasMore = items.length >= 10 && hasMoreFromBody(result.body);
-    const out = { items, hasMore };
-    if (items.length > 0) {
-      try { host.cacheSet(cacheKey, JSON.stringify(out), 120000); } catch (error) {}
+      const result = fetchCategoryPage(category, page);
+      if (result.notFound) {
+        if (page <= 1 && category !== "all") {
+          return { items: [], hasMore: false };
+        }
+        return { items: [], hasMore: false };
+      }
+      const rawItems = parseListItems(result.body, result.url);
+      const items = filterKnownDead(rawItems);
+      return { items, hasMore: rawItems.length > 0 && hasMoreFromBody(result.body, page) };
+    } catch (error) {
+      const msg = String((error && error.message) || error || "");
+      if (/Cloudflare|拦截|无法访问/i.test(msg)) {
+        throw new Error(msg);
+      }
+      throw new Error("列表加载失败: " + msg.slice(0, 120));
     }
-    return out;
   },
 
   search(page, query) {
@@ -1069,14 +1232,17 @@ module.exports = {
     if (query === "") {
       return { items: [], hasMore: false };
     }
-    let path =
+    const path =
       page <= 1
         ? "/?s=" + encodeURIComponent(query)
         : "/page/" + page + "/?s=" + encodeURIComponent(query);
     const result = fetchPage(path);
-    const items = parseListItems(result.body, result.url);
-    const hasMore = items.length >= 8 && hasMoreFromBody(result.body);
-    return { items, hasMore };
+    if (result.notFound) {
+      return { items: [], hasMore: false };
+    }
+    const rawItems = parseListItems(result.body, result.url);
+    const items = filterKnownDead(rawItems);
+    return { items, hasMore: rawItems.length > 0 && hasMoreFromBody(result.body, page) };
   },
 
   detail(sourceId) {
@@ -1084,96 +1250,131 @@ module.exports = {
     if (!sourceId || sourceId.length < 2) {
       throw new Error("无效的视频 ID");
     }
-    const path = "/video/" + encodeURIComponent(sourceId).replace(/%2F/gi, "/") + "/";
-    const result = fetchPage(path);
-    if (/not found|找不到|404|page not found/i.test(result.body.slice(0, 3000)) && !/video|player|iframe/i.test(result.body)) {
-      throw new Error("视频不存在或已删除");
-    }
+    const result = loadDetailPage(sourceId);
     return parseDetail(result.body, sourceId, result.url);
   },
 
   resolveMedia(task) {
+    task = task || {};
     const chapter = task.chapter || {};
-    const pageUrl = firstNonEmpty(chapter.pageUrl, "");
-    const sourceId = String((task.dramaId || "").split(":").slice(1).join(":") || "").trim();
+    const sourceId = sourceIdFromTask(task);
+    const pageUrl = firstNonEmpty(chapter.pageUrl, sourceId ? getBase() + detailPath(sourceId) : "");
+    const chapterUrl = firstNonEmpty(chapter.videoUrl, "");
 
-    const finish = (url, referer) => ({
-      url: cleanMediaUrl(url),
-      referer: referer || siteBase() + "/",
-      quality: 0,
-      credentials: {
-        referer: referer || siteBase() + "/",
-        userAgent,
-        origin: siteBase(),
-      },
-      headers: {
-        Referer: referer || siteBase() + "/",
-        "User-Agent": userAgent,
-      },
-    });
-
-    const attempt = (candidates, allowFallback) => {
-      const seen = new Set();
-      const unique = [];
-      for (const u of candidates) {
-        const key = String(u || "").trim();
-        if (key && !seen.has(key)) {
-          seen.add(key);
-          unique.push(key);
-        }
-      }
-      for (const u of unique.slice()) {
-        const param = embedParamMedia(u);
-        if (param && !seen.has(param)) {
-          seen.add(param);
-          unique.unshift(param);
-        }
-      }
-      let firstDirect = "";
-      let firstReferer = "";
-      for (const u of unique) {
-        if (isDirectMedia(u) && !isUnsignedWaifu(u)) {
-          const referer = /onlyfanleaks\.me/i.test(u)
-            ? "https://31cek.xyz/"
-            : siteBase() + "/";
-          for (const variant of selfHostVariants(u)) {
-            if (!firstDirect) {
-              firstDirect = variant;
-              firstReferer = referer;
-            }
-            if (probeMedia(variant, referer)) {
-              return finish(variant, referer);
-            }
-          }
-        }
-      }
-      for (const u of unique) {
-        if (isDirectMedia(u)) continue;
-        const resolved = resolveEmbed(u, pageUrl || siteBase() + "/");
-        if (resolved) return finish(resolved, u);
-      }
-      return allowFallback && firstDirect ? finish(firstDirect, firstReferer) : null;
-    };
-
-    // 先用章节自带地址解析（直链探活/embed 解析），成功直接起播，
-    // 不重拉详情页——旧版直链每次起播先重拉一遍 200KB+ 详情页，
-    // 是播放加载慢的主因。章节地址探活失败才拉详情找 embed 备选，
-    // 未探活成功的直链兜底也只在详情试过后才用。
-    const chapterUrl = chapter.videoUrl ? cleanMediaUrl(chapter.videoUrl) : "";
-    if (chapterUrl) {
-      const got = attempt([chapterUrl], false);
-      if (got) return got;
-    }
-    let candidates = chapterUrl ? [chapterUrl] : [];
+    // No media cache: signed lines bind the egress ASN/IP class, so a cached
+    // address minted on one exit is refused after the exit changes — the
+    // sample video played once on device, then stopped. Every play resolves
+    // fresh: fresh detail page first, cached players/chapter only as
+    // fallback when the detail fetch itself fails.
+    let info = null;
+    let freshDetail = false;
     if (pageUrl) {
       try {
-        const result = fetchPage(pageUrl);
-        const parsed = parseDetail(result.body, sourceId || "x", result.url);
-        candidates = candidates.concat(parsed.mediaCandidates || []);
-      } catch (error) {}
+        const result = fetchPage(pageUrl.replace(/^https?:\/\/[^/]+/i, "") || pageUrl);
+        if (result.notFound) {
+          if (sourceId) {
+            cacheSet("players:v5:" + sourceId, "", 1);
+          }
+          throw new Error("视频不存在或已删除");
+        }
+        freshDetail = true;
+        info = { players: findPlayers(result.body, result.url), pageUrl: result.url };
+        if (sourceId && info.players.length > 0) {
+          rememberPlayers(sourceId, info.players, info.pageUrl);
+        }
+      } catch (e) {
+        if (/不存在或已删除/.test(String((e && e.message) || e))) {
+          throw e;
+        }
+        info = sourceId ? recallPlayers(sourceId) : null;
+      }
     }
-    const got = attempt(candidates, true);
-    if (got) return got;
-    throw new Error("未解析到可播放地址（播放器可能已变更，请换一集或稍后重试）");
+    if ((!info || !info.players || info.players.length === 0) && /^https?:\/\//i.test(chapterUrl) && /\.(?:mp4|m3u8)(?:\?|$)/i.test(chapterUrl) && !/\/embed\//i.test(chapterUrl)) {
+      info = { players: [{ kind: "direct", url: chapterUrl }], pageUrl };
+    }
+    if ((!info || !info.players || info.players.length === 0) && /^https?:\/\//i.test(chapterUrl) && /\/embed\/|\/e\//i.test(chapterUrl)) {
+      let kind = "embed";
+      if (/\/embed\/splay\.php/i.test(chapterUrl)) kind = "splay";
+      else if (/\/embed\/[a-z0-9_-]+\.php(?:[?#]|$)/i.test(chapterUrl) && isSiteHost(hostnameOf(chapterUrl))) kind = "siteembed";
+      else if (/\/embed\/oct\d*-?play\.php/i.test(chapterUrl)) kind = "oct";
+      else if (/\/embed\/kbj\.php/i.test(chapterUrl)) kind = "kbjphp";
+      else if (/\/embed\/ppcheck-prox\.php/i.test(chapterUrl)) kind = "playlist";
+      info = { players: isBrokenEmbed(chapterUrl) ? [] : [{ kind, url: chapterUrl }], pageUrl };
+    }
+    if (!info || !info.players || info.players.length === 0) {
+      if (!pageUrl) {
+        throw new Error("未解析到可播放地址");
+      }
+      const result = fetchPage(pageUrl.replace(/^https?:\/\/[^\/]+/i, "") || pageUrl);
+      if (result.notFound) {
+        throw new Error("视频不存在或已删除");
+      }
+      freshDetail = true;
+      info = { players: findPlayers(result.body, result.url), pageUrl: result.url };
+      if (sourceId) {
+        rememberPlayers(sourceId, info.players, info.pageUrl);
+      }
+    }
+
+    let lastError = null;
+    const tryPlayers = (players, fromUrl) => {
+      for (const player of players) {
+        try {
+          const resolved = resolvePlayer(player, fromUrl || pageUrl);
+          if (resolved && resolved.url && !isExpiredUrl(resolved.url)) {
+            return resolved;
+          }
+        } catch (e) {
+          lastError = e;
+        }
+      }
+      return null;
+    };
+    let media = tryPlayers(info.players, info.pageUrl);
+    if (media) {
+      return media;
+    }
+
+    // Cached players/tokens go stale and posts get deleted: refetch the detail
+    // page once and retry with whatever players it has now, instead of failing
+    // on the same dead addresses until the caches expire.
+    if (!freshDetail && pageUrl) {
+      const result = fetchPage(pageUrl.replace(/^https?:\/\/[^\/]+/i, "") || pageUrl);
+      if (result.notFound) {
+        if (sourceId) {
+          cacheSet("players:v5:" + sourceId, "", 1);
+        }
+        throw new Error("视频不存在或已删除");
+      }
+      const freshPlayers = findPlayers(result.body, result.url);
+      if (sourceId) {
+        rememberPlayers(sourceId, freshPlayers, result.url);
+      }
+      if (freshPlayers.length > 0) {
+        info = { players: freshPlayers, pageUrl: result.url };
+        media = tryPlayers(freshPlayers, result.url);
+        if (media) {
+          return media;
+        }
+      }
+    }
+
+    if (lastError && lastError.sourceDeleted) {
+      markSourceDead(sourceId);
+      throw new Error("视频源已删除（播放器文件不存在），这个视频播不了");
+    }
+
+    // Last resort: let the host try the embed page.
+    for (const player of info.players) {
+      if (player.kind === "embed" && isHttpUrl(player.url)) {
+        try {
+          return host.prepareWebMedia({ url: player.url, referer: getBase() + "/" }, channel);
+        } catch (e) {
+          lastError = e;
+        }
+      }
+    }
+    const reason = lastError ? ": " + String(lastError.message || lastError).slice(0, 100) : "";
+    throw new Error("未解析到可播放地址（站点可能启用了 Cloudflare 或播放器变更）" + reason);
   },
 };
