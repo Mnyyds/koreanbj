@@ -1,8 +1,8 @@
 {
   "id": "koreanbj",
   "name": "KoreanBJ",
-  "version": "1.0.2",
-  "description": "韩国 BJ 录像 · 全部分类 · 搜索 · 封面 · 在线播放",
+  "version": "1.0.3",
+  "description": "韩国 BJ 录像 · 全部分类 · 搜索 · 封面 · 在线播放 · 站点登录",
   "runtime": "js",
   "api": 2,
   "adult": true,
@@ -41,7 +41,8 @@
     "includeSubdomains": true
   },
   "capabilities": [
-    "search"
+    "search",
+    "account"
   ],
   "aliases": [
     "ww1.koreanbj.club",
@@ -51,7 +52,7 @@
     "koreanbj.live",
     "kbj1.com"
   ],
-  "baseUrl": "https://ww1.koreanbj.club",
+  "baseUrl": "https://kbjclub.club",
   "allowEmptyCatalog": true,
   "noHostRotation": true,
   "browserFingerprint": true

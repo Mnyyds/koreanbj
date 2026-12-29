@@ -20,35 +20,40 @@ const userAgent =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
 const channel = "KoreanBJ";
 
+// Partitions mirror the site menu exactly (probed 2026-12-29 on kbj1.com):
+// Filters = Weekly Leaders / Latest / Popular / Most Viewed / Longest /
+// Random, Categories = KBJ / KPOP Deepfake / Amateur Porn / Onlyfans /
+// Twitch / Masturbating / Nude / Panda TV / POV / Premium / Fantrie /
+// StripChat / SoopLive. Display names follow the site's Chinese menu;
+// brand names stay as-is. The old tag/category mix (dance, cosplay, solo,
+// couples, chinese, model, nsfw, afreeca, popkontv, doggystyle, pussy,
+// toys, licking, blowjob, anal, lesbian, teen, milf, big-tits, leaked,
+// shorts) is removed so partitions match the site and never duplicate.
+// Ids that existed before (all, korean-bj, pandatv, onlyfans, fantrie,
+// soop, amateur) are kept so favorites/history tabs keep working.
+// Note: the site menu's Popular link points at /leaderboard-weekly (the
+// same page as Weekly Leaders); the real popular filter is
+// /?filter=popular, used here so 热门 does not duplicate 每周领袖.
 const categoryList = [
-  { id: "all", name: "最新", path: "/" },
-  { id: "korean-bj", name: "Korean BJ", path: "/category/korean-bj/" },
-  { id: "nsfw", name: "NSFW", path: "/category/nsfw/" },
-  { id: "afreeca", name: "AfreecaTV", path: "/category/afreeca-tv/" },
-  { id: "pandatv", name: "PandaTV", path: "/category/pandatv/" },
-  { id: "popkontv", name: "PopkonTV", path: "/category/popkontv/" },
-  { id: "soop", name: "SOOP", path: "/category/sooplive/" },
-  { id: "dance", name: "Dance", path: "/tag/dance/" },
-  { id: "cosplay", name: "Cosplay", path: "/category/cosplay/" },
-  { id: "solo", name: "Solo", path: "/category/solo/" },
-  { id: "couples", name: "Couples", path: "/category/couples/" },
-  { id: "chinese", name: "Chinese", path: "/category/chinese/" },
-  { id: "model", name: "Model", path: "/category/model/" },
-  { id: "doggystyle", name: "Doggystyle", path: "/category/doggystyle/" },
-  { id: "pussy", name: "Pussy", path: "/category/pussy/" },
-  { id: "toys", name: "Toys", path: "/category/toys/" },
-  { id: "licking", name: "Licking", path: "/category/licking/" },
-  { id: "blowjob", name: "Blowjob", path: "/category/blowjob/" },
-  { id: "anal", name: "Anal", path: "/tag/anal/" },
-  { id: "lesbian", name: "Lesbian", path: "/tag/lesbian/" },
-  { id: "teen", name: "Teen", path: "/category/teen/" },
-  { id: "milf", name: "MILF", path: "/category/milf/" },
-  { id: "big-tits", name: "Big Tits", path: "/tag/big-tits/" },
-  { id: "amateur", name: "Amateur", path: "/tag/amateur/" },
-  { id: "leaked", name: "Leaked", path: "/category/leaks/" },
-  { id: "onlyfans", name: "OnlyFans", path: "/category/onlyfans/" },
-  { id: "fantrie", name: "Fantrie", path: "/category/fantrie/" },
-  { id: "shorts", name: "Shorts", path: "/category/shorts/" },
+  { id: "weekly-leaders", name: "每周领袖", path: "/leaderboard-weekly/", noPage: true },
+  { id: "all", name: "最新", path: "/?filter=latest" },
+  { id: "popular", name: "热门", path: "/?filter=popular" },
+  { id: "most-viewed", name: "浏览量最高", path: "/?filter=most-viewed" },
+  { id: "longest", name: "最长", path: "/?filter=longest" },
+  { id: "random", name: "随机", path: "/?filter=random" },
+  { id: "korean-bj", name: "KBJ", path: "/category/korean-bj/" },
+  { id: "kpop-deepfake", name: "KPOP 深度伪造", path: "/category/kpop-deepfake/" },
+  { id: "amateur", name: "业余色情", path: "/category/amateur-porn/" },
+  { id: "onlyfans", name: "Onlyfans", path: "/category/onlyfans/" },
+  { id: "twitch", name: "Twitch", path: "/category/twitch/" },
+  { id: "masturbating", name: "自慰", path: "/category/masturbating/" },
+  { id: "nude", name: "裸体", path: "/category/nude/" },
+  { id: "pandatv", name: "熊猫电视", path: "/category/pandatv/" },
+  { id: "pov", name: "主观视角", path: "/category/pov/" },
+  { id: "premium", name: "高级版", path: "/category/premium/" },
+  { id: "fantrie", name: "范特里", path: "/category/fantrie/" },
+  { id: "stripchat", name: "StripChat", path: "/category/stripchat/" },
+  { id: "soop", name: "SoopLive", path: "/tag/sooplive/" },
 ];
 
 // ---------------------------------------------------------------- helpers
@@ -253,10 +258,234 @@ function rememberSite(base) {
 }
 
 function isBlockedBody(body) {
-  const head = String(body || "").slice(0, 4000);
-  return /just a moment|your request was blocked|cf-browser-verification|attention required|you have been blocked|sorry, you have been blocked|cloudflare ray id/i.test(
+  const head = String(body || "").slice(0, 8000);
+  return /just a moment|your request was blocked|cf-browser-verification|attention required|you have been blocked|sorry, you have been blocked|cloudflare ray id|verify you are human|checking your browser|enable javascript and cookies to continue|challenge-platform|cf-turnstile|security service to protect itself/i.test(
     head
   );
+}
+
+// Cloudflare challenge/block on any status (403/429/503 are the common
+// ones; the old code only checked 2xx bodies, so a real CF block never
+// reached the manual-verify surface). A bare origin 403 (dead /ts/
+// playlists) has none of these markers and is not a CF challenge.
+function isCfResponse(status, body, headers) {
+  if (isBlockedBody(body)) {
+    return true;
+  }
+  const h = headers || {};
+  for (const key in h) {
+    const lk = key.toLowerCase();
+    const v = Array.isArray(h[key]) ? String(h[key][0] || "") : String(h[key] || "");
+    if (lk === "cf-mitigated" && /challenge/i.test(v)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cfError() {
+  // Wording must carry cloudflare/403/人机验证 so the app shows the
+  // manual-verify button under the error on home and detail pages
+  // (host isCloudflareBlock check), when the manual-verify setting is on.
+  return new Error("Cloudflare 人机验证拦截（403），请打开网站验证后重试");
+}
+
+// ---------------------------------------------------------------- account
+// Site login (WordPress + RetroTube): POST wpst_login_member to the site
+// root with the login-security nonce from the login form; success sets
+// wordpress_logged_in_* cookies. Cookies are stored per site domain
+// (WP cookie names carry the site URL hash, cf_clearance binds domain+
+// exit+UA), the password itself is never stored. Login unlocks site
+// favorites/playlists; playback does not require it.
+
+function authKey(hostName) {
+  return "auth:" + hostName;
+}
+
+function loadAuth(hostName) {
+  try {
+    const raw = String(host.loadState(authKey(hostName)) || "");
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    return data && data.cookie ? data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveAuth(hostName, data) {
+  try {
+    host.saveState(authKey(hostName), data ? JSON.stringify(data) : "");
+  } catch (e) {}
+}
+
+function cookieFor(url) {
+  const hostName = hostnameOf(url);
+  if (!hostName || !isSiteHost(hostName)) {
+    return "";
+  }
+  const auth = loadAuth(hostName);
+  return auth ? String(auth.cookie || "") : "";
+}
+
+function accountStatus() {
+  let base = getBase();
+  let auth = loadAuth(hostnameOf(base));
+  if (!auth) {
+    for (const cand of siteCandidates) {
+      const a = loadAuth(hostnameOf(cand));
+      if (a) { base = cand; auth = a; break; }
+    }
+  }
+  return {
+    loggedIn: !!auth,
+    name: auth ? String(auth.name || "") : "",
+    hint: auth
+      ? "已登录 " + hostnameOf(base) + "，收藏/播放列表走站点账号"
+      : "登录后同步站点收藏/播放列表；不登录也能正常看",
+    registerUrl: base + "/registration/",
+    fields: [
+      { key: "identifier", label: "用户名或邮箱" },
+      { key: "password", label: "密码", type: "password" },
+    ],
+  };
+}
+
+function collectSetCookies(headers) {
+  const pairs = [];
+  const h = headers || {};
+  for (const key in h) {
+    if (key.toLowerCase() !== "set-cookie") continue;
+    const values = Array.isArray(h[key]) ? h[key] : [h[key]];
+    for (const v of values) {
+      const first = String(v || "").split(";")[0].trim();
+      if (first && first.indexOf("=") > 0) pairs.push(first);
+    }
+  }
+  return pairs;
+}
+
+function doLogin(identifier, password) {
+  // Fetch the login page first: fetchPage may switch mirrors (the
+  // remembered base is often the CF-blocked ww1 family while kbjclub.club
+  // answers). The nonce, the POST and the saved cookie MUST all use the
+  // domain that actually served the form; the old code captured getBase()
+  // before the fetch and POSTed the kbjclub nonce to the blocked ww1
+  // domain, so correct credentials still failed with no cookie issued.
+  let page;
+  try {
+    page = fetchPage("/login/");
+  } catch (e) {
+    if (/cloudflare|403|人机验证/i.test(String(e && e.message || e))) {
+      throw new Error("Cloudflare 人机验证拦截（403）：登录弹窗里没有验证按钮，请先回模块主页或详情页点「打开网站验证」，验证通过后再回来登录");
+    }
+    throw e;
+  }
+  const base = baseOfUrl(page.url) || getBase();
+  rememberSite(base);
+  const hostName = hostnameOf(base);
+  const m =
+    page.body.match(/name="login-security"[^>]*value="([^"]+)"/i) ||
+    page.body.match(/value="([^"]+)"[^>]*name="login-security"/i);
+  if (!m) {
+    throw new Error("登录页没有找到登录表单，站点可能改版");
+  }
+  // Carry any cookies the login page set (session/test cookie) into the POST.
+  const pageCookies = collectSetCookies(page.headers).join("; ");
+  const postHeaders = {
+    "User-Agent": userAgent,
+    Referer: base + "/login/",
+    "Content-Type": "application/x-www-form-urlencoded",
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  };
+  if (pageCookies) postHeaders.Cookie = pageCookies;
+
+  function attempt(url, form, referer) {
+    const headers = Object.assign({}, postHeaders, { Referer: referer });
+    const res = host.fetch({
+      url, method: "POST", headers, body: form,
+      noRedirect: true, anyStatus: true, timeoutMs: 20000,
+    });
+    const body = String(res.body || "");
+    if (isCfResponse(res.status, body, res.headers)) {
+      throw new Error("Cloudflare 人机验证拦截（403）：登录弹窗里没有验证按钮，请先回模块主页或详情页点「打开网站验证」，验证通过后再回来登录");
+    }
+    const cookies = collectSetCookies(res.headers)
+      .filter((c) => /^wordpress_(logged_in|sec)_/i.test(c));
+    return { res, body, cookies };
+  }
+
+  // Route 1: the site's own wpst form. Its label says "Username" only;
+  // probed 2026-12-29, a wrong username and a wrong email return the
+  // identical 200 page with no cookie and no error text, so email may
+  // simply not be accepted here.
+  const form1 =
+    "wpst_user_login=" + encodeURIComponent(identifier) +
+    "&wpst_user_pass=" + encodeURIComponent(password) +
+    "&action=wpst_login_member" +
+    "&login-security=" + encodeURIComponent(m[1]) +
+    "&_wp_http_referer=" + encodeURIComponent("/login/");
+  let got = attempt(base + "/", form1, base + "/login/");
+
+  // Route 2: WordPress core wp-login.php, which accepts username OR email.
+  // Failure is a 302 to /login?login=failed (probed); success sets the
+  // wordpress_logged_in cookie and redirects to redirect_to.
+  if (got.cookies.length === 0) {
+    const form2 =
+      "log=" + encodeURIComponent(identifier) +
+      "&pwd=" + encodeURIComponent(password) +
+      "&wp-submit=" + encodeURIComponent("Log In") +
+      "&redirect_to=" + encodeURIComponent(base + "/") +
+      "&testcookie=1";
+    const headers2 = Object.assign({}, postHeaders, {
+      Referer: base + "/wp-login.php",
+      Cookie: (pageCookies ? pageCookies + "; " : "") + "wordpress_test_cookie=WP%20Cookie%20check",
+    });
+    const res2 = host.fetch({
+      url: base + "/wp-login.php", method: "POST", headers: headers2,
+      body: form2, noRedirect: true, anyStatus: true, timeoutMs: 20000,
+    });
+    const body2 = String(res2.body || "");
+    if (isCfResponse(res2.status, body2, res2.headers)) {
+      throw new Error("Cloudflare 人机验证拦截（403）：登录弹窗里没有验证按钮，请先回模块主页或详情页点「打开网站验证」，验证通过后再回来登录");
+    }
+    const cookies2 = collectSetCookies(res2.headers)
+      .filter((c) => /^wordpress_(logged_in|sec)_/i.test(c));
+    if (cookies2.length > 0) {
+      got = { res: res2, body: body2, cookies: cookies2 };
+    }
+  }
+
+  if (got.cookies.length === 0) {
+    const emailLike = identifier.indexOf("@") > 0;
+    throw new Error(emailLike
+      ? "登录失败：站点没接受这个邮箱（登录表单只写 Username），请改用注册时的用户名登录；密码确认无误仍失败，多半是站点要求先过验证，请回主页点「打开网站验证」后再试"
+      : "登录失败：站点拒绝了这个用户名/密码；确认无误仍失败，多半是站点要求先过验证，请回主页点「打开网站验证」后再试");
+  }
+  const cookie = got.cookies.join("; ");
+  // Verify the cookie reads as logged in. Search the WHOLE body (the old
+  // 20k slice could miss the logged-in marker on this heavy page and
+  // report failure after a successful login), and accept the admin bar /
+  // logout link shapes. If the cookie was issued but the check page is
+  // inconclusive, still save: an issued wordpress_logged_in cookie is
+  // itself proof the site accepted the credentials.
+  try {
+    const check = host.fetch({
+      url: base + "/",
+      headers: { "User-Agent": userAgent, Referer: base + "/", Cookie: cookie },
+      followRedirects: true, anyStatus: true, timeoutMs: 20000,
+    });
+    const checkBody = String(check.body || "");
+    const looksLoggedIn = /logged-in|wp-admin-bar|data-logged-in="true"|wpst-logout|\/logout|action=logout/i.test(checkBody);
+    if (!looksLoggedIn && /wpst_login_form/.test(checkBody) && check.status >= 400) {
+      throw new Error("登录未生效：站点没有确认登录状态，请重试或先过网站验证");
+    }
+  } catch (e) {
+    if (/登录未生效/.test(String(e && e.message || e))) throw e;
+    // Network hiccup on the check does not undo an issued login cookie.
+  }
+  saveAuth(hostName, { cookie, name: identifier, ts: Date.now() });
+  return accountStatus();
 }
 
 function baseOfUrl(url) {
@@ -274,31 +503,46 @@ function fetchPage(path) {
   const current = getBase();
   const bases = [current].concat(siteCandidates.filter((b) => b !== current));
   let lastError = null;
+  let cfBlocked = 0;
   for (const base of bases) {
     const url = /^https?:\/\//i.test(path) ? path : base + path;
     try {
+      const headers = {
+        "User-Agent": userAgent,
+        Referer: base + "/",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+      };
+      const cookie = cookieFor(url);
+      if (cookie) headers.Cookie = cookie;
       const result = host.fetch({
         url,
-        headers: {
-          "User-Agent": userAgent,
-          Referer: base + "/",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        },
+        headers,
         followRedirects: true,
         anyStatus: true,
         timeoutMs: 15000,
       });
       const body = String(result.body || "");
+      if (isCfResponse(result.status, body, result.headers)) {
+        // Automatic path first: one mirror switch (kbjclub family usually
+        // answers). Hammering every mirror with challenge requests feeds
+        // the host rate limiter and pollutes later playback, so after two
+        // CF blocks surface the manual-verify error promptly instead.
+        cfBlocked++;
+        lastError = cfError();
+        if (cfBlocked >= 2) {
+          break;
+        }
+        // Automatic slow-down before the mirror switch (host limiter
+        // backoff runs underneath); manual verify surfaces after that.
+        try { if (host.sleep) host.sleep(900); } catch (e) {}
+        continue;
+      }
       if (result.status === 404 || result.status === 410) {
-        return { body, url: result.url || url, status: result.status, notFound: true };
+        return { body, url: result.url || url, status: result.status, notFound: true, headers: result.headers || {} };
       }
       if (result.status < 200 || result.status >= 300) {
         lastError = new Error("HTTP " + result.status);
-        continue;
-      }
-      if (isBlockedBody(body)) {
-        lastError = new Error("Cloudflare 拦截，请切换网络或稍后重试");
         continue;
       }
       if (body.length < 300) {
@@ -309,7 +553,7 @@ function fetchPage(path) {
       if (finalBase) {
         rememberSite(finalBase);
       }
-      return { body, url: result.url || url, status: result.status, notFound: false };
+      return { body, url: result.url || url, status: result.status, notFound: false, headers: result.headers || {} };
     } catch (error) {
       lastError = error;
     }
@@ -319,23 +563,29 @@ function fetchPage(path) {
 
 // Fetch any allowed/dynamic host without following cross-site redirects automatically.
 function fetchExternal(url, referer) {
+  const headers = {
+    "User-Agent": userAgent,
+    Referer: referer || getBase() + "/",
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
+  const cookie = cookieFor(url);
+  if (cookie) headers.Cookie = cookie;
   const response = host.fetch({
     url,
-    headers: {
-      "User-Agent": userAgent,
-      Referer: referer || getBase() + "/",
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
+    headers,
     noRedirect: true,
     anyStatus: true,
     timeoutMs: 15000,
   });
-  const headers = response.headers || {};
+  if (isCfResponse(response.status, String(response.body || ""), response.headers)) {
+    throw cfError();
+  }
+  const resHeaders = response.headers || {};
   let location = "";
-  for (const key in headers) {
+  for (const key in resHeaders) {
     if (key.toLowerCase() === "location") {
-      const v = headers[key];
+      const v = resHeaders[key];
       location = Array.isArray(v) ? String(v[0] || "") : String(v || "");
     }
   }
@@ -407,7 +657,7 @@ function makeItem(slug, title, cover) {
     cover,
     totalEpisode: 1,
     badge: "KBJ",
-    categoryName: "Korean BJ",
+    categoryName: "韩国主播",
   };
 }
 
@@ -515,15 +765,40 @@ function pagedPath(path, page) {
   if (path === "/") {
     return "/page/" + page + "/";
   }
+  // Filter routes paginate as /page/N/?filter=xxx (site pagination links).
+  const q = path.indexOf("/?");
+  if (q >= 0) {
+    return "/page/" + page + "/" + path.slice(q + 1);
+  }
   return path.replace(/\/?$/, "/") + "page/" + page + "/";
+}
+
+// The alternate route for a category/tag path, or "" when there is none
+// (filter and leaderboard routes have no alternate).
+function altRouteOf(path, category) {
+  // Keep the path's own slug (soop -> /tag/sooplive/ alternates to
+  // /category/sooplive/, not /category/soop/).
+  const m = path.match(/^\/(?:category|tag)\/([^\/]+)\//);
+  if (!m) {
+    return "";
+  }
+  return (path.indexOf("/category/") === 0 ? "/tag/" : "/category/") + m[1] + "/";
 }
 
 function categoryPath(category, page) {
   page = Math.max(1, parseInt(page, 10) || 1);
   category = normalizeCategoryId(category);
+  const entry = categoryList.find((c) => c.id === category);
+  if (entry && entry.noPage && page > 1) {
+    // Leaderboard is a single 50-item page; /page/2/ repeats it verbatim.
+    return entry.path;
+  }
   if (!categoryRouteMemo[category]) {
-    const saved = cacheGet("catroute:" + category);
-    if (saved === "/tag/" + category + "/" || saved === "/category/" + category + "/") {
+    // v2 key: pre-menu-alignment memos (e.g. amateur -> /tag/amateur/)
+    // must not override the site-menu routes. A saved route is only
+    // honored when it is the alternate of the entry's own path.
+    const saved = cacheGet("catroute:v2:" + category);
+    if (saved && entry && saved === altRouteOf(entry.path, category)) {
       categoryRouteMemo[category] = saved;
     }
   }
@@ -533,7 +808,6 @@ function categoryPath(category, page) {
   if (categoryAlias[category]) {
     return pagedPath(categoryAlias[category], page);
   }
-  const entry = categoryList.find((c) => c.id === category);
   let path = entry ? entry.path : null;
   if (!path) {
     path = /^[a-z0-9][a-z0-9-]{0,80}$/i.test(category) ? "/category/" + category + "/" : "/";
@@ -556,12 +830,7 @@ function fetchCategoryPage(category, page) {
   if (!result.notFound && !empty) {
     return result;
   }
-  let altBase = "";
-  if (primaryPath.indexOf("/category/") === 0) {
-    altBase = "/tag/" + category + "/";
-  } else if (primaryPath.indexOf("/tag/") === 0) {
-    altBase = "/category/" + category + "/";
-  }
+  const altBase = altRouteOf(primaryPath, category);
   if (!altBase) {
     return result;
   }
@@ -576,7 +845,7 @@ function fetchCategoryPage(category, page) {
   }
   categoryRouteMemo[category] = altBase;
   try {
-    cacheSet("catroute:" + category, altBase, 24 * 60 * 60 * 1000);
+    cacheSet("catroute:v2:" + category, altBase, 24 * 60 * 60 * 1000);
   } catch (e) {}
   return alt;
 }
@@ -1149,7 +1418,7 @@ function parseDetail(body, sourceId, pageUrl) {
     desc: firstNonEmpty(meta["og:description"], meta["description"], title),
     cover,
     totalEpisode: 1,
-    categoryName: "Korean BJ",
+    categoryName: "韩国主播",
     tags: tags.slice(0, 15),
     onlineDate,
     releaseStatus: "finished",
@@ -1188,14 +1457,33 @@ function sourceIdFromTask(task) {
 }
 
 module.exports = {
+  account(command, payload) {
+    command = String(command || "").trim();
+    payload = payload || {};
+    if (command === "login") {
+      const identifier = String(payload.identifier || payload.username || "").trim();
+      const password = String(payload.password || "");
+      if (!identifier || !password) {
+        throw new Error("请输入用户名和密码");
+      }
+      return host.exclusive ? host.exclusive(() => doLogin(identifier, password)) : doLogin(identifier, password);
+    }
+    if (command === "logout") {
+      saveAuth(hostnameOf(getBase()), null);
+      return accountStatus();
+    }
+    return accountStatus();
+  },
+
   validCategory(category) {
     category = normalizeCategoryId(category);
     if (category === "all") {
       return true;
     }
-    // Only listed categories are valid. Removed ones (winktv, bj-dance, asmr,
-    // kbj-couples) must report invalid so the app drops their stale tabs
-    // instead of keeping empty partitions from the old version.
+    // Only listed categories are valid. Removed ones (the four dead
+    // winktv/bj-dance/asmr/kbj-couples and the old tag mix dropped in the
+    // site-menu alignment) must report invalid so the app drops their
+    // stale tabs instead of keeping empty partitions from the old version.
     return categoryList.some((c) => c.id === category);
   },
 
@@ -1206,6 +1494,11 @@ module.exports = {
   catalogPage(page, category) {
     page = Math.max(1, parseInt(page, 10) || 1);
     category = normalizeCategoryId(category);
+    const entry = categoryList.find((c) => c.id === category);
+    if (entry && entry.noPage && page > 1) {
+      // Weekly leaderboard is one page; page 2 repeats it verbatim.
+      return { items: [], hasMore: false };
+    }
     try {
       const result = fetchCategoryPage(category, page);
       if (result.notFound) {
@@ -1359,6 +1652,9 @@ module.exports = {
       }
     }
 
+    if (lastError && /Cloudflare/.test(String(lastError.message || lastError))) {
+      throw cfError();
+    }
     if (lastError && lastError.sourceDeleted) {
       markSourceDead(sourceId);
       throw new Error("视频源已删除（播放器文件不存在），这个视频播不了");
